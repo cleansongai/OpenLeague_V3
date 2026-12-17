@@ -492,6 +492,9 @@ export class GameEngine {
       presets: this.rt?.presets ?? [],
       nextoActions: NEXTO_LOOKUP_TABLE,
       getSnapshot: (): ArenaSnapshot | null => (this.arena ? structuredClone(this.arena.snapshot) : null),
+      _scene: this.scene,
+      _camera: this.camera,
+      _carRoots: () => [...this.cars.values()].map((v) => v.root),
       setControls: (carId: number, controls: CarControls) => { this.externalControls.set(carId, { ...controls }); },
       setActionIndex: (carId: number, idx: number) => {
         const act = NEXTO_LOOKUP_TABLE[clamp(idx | 0, 0, NEXTO_LOOKUP_TABLE.length - 1)];
@@ -707,15 +710,15 @@ export class GameEngine {
     const oy = preset.hitboxOffset.z * UU;
     const oz = preset.hitboxOffset.x * UU;
 
-    // ---- materials: glossy team paint, carbon aero, smoked canopy ----
+    // ---- materials: saturated team paint, carbon, smoked canopy ----
     const teamColor = new THREE.Color(color);
     const teamGlow = new THREE.Color(TEAM_GLOW[team]);
-    const paint = new THREE.MeshPhysicalMaterial({ color: teamColor, roughness: 0.34, metalness: 0.12, clearcoat: 1.0, clearcoatRoughness: 0.18, emissive: teamColor.clone().multiplyScalar(0.22) });
-    const paintDark = new THREE.MeshStandardMaterial({ color: teamColor.clone().multiplyScalar(0.25), roughness: 0.5, metalness: 0.45 });
+    const paint = new THREE.MeshPhysicalMaterial({ color: teamColor, roughness: 0.32, metalness: 0.15, clearcoat: 1.0, clearcoatRoughness: 0.16, emissive: teamColor.clone().multiplyScalar(0.05) });
+    const paintDark = new THREE.MeshStandardMaterial({ color: teamColor.clone().multiplyScalar(0.3), roughness: 0.5, metalness: 0.4 });
     const carbon = new THREE.MeshStandardMaterial({ color: "#0b0f16", roughness: 0.55, metalness: 0.35 });
-    const glass = new THREE.MeshPhysicalMaterial({ color: "#101c30", roughness: 0.12, metalness: 0.05, clearcoat: 1.0 });
-    const headMat = new THREE.MeshStandardMaterial({ color: "#f8fafc", emissive: "#e0f2fe", emissiveIntensity: 2.0 });
-    const tailMat = new THREE.MeshStandardMaterial({ color: "#450a0a", emissive: "#ef4444", emissiveIntensity: 2.0 });
+    const glass = new THREE.MeshPhysicalMaterial({ color: "#0e1a2e", roughness: 0.08, metalness: 0.1, clearcoat: 1.0 });
+    const headMat = new THREE.MeshStandardMaterial({ color: "#f8fafc", emissive: "#e0f2fe", emissiveIntensity: 2.2 });
+    const tailMat = new THREE.MeshStandardMaterial({ color: "#450a0a", emissive: "#ef4444", emissiveIntensity: 2.2 });
     const neonMat = new THREE.MeshBasicMaterial({ color: teamGlow });
 
     const addBox = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number) => {
@@ -726,111 +729,110 @@ export class GameEngine {
       return m;
     };
 
-    // ---- main body: sports-car side silhouette extruded across the width ----
-    // Profile points are (z, y) in hitbox fractions, so the envelope matches the
-    // exact hitbox (nose/tail/sides) while the shape stays sleek. +z = nose.
-    const bodyDepth = wid * 0.84;
-    const bevel = wid * 0.05;
-    const bodyShape = new THREE.Shape();
-    const P: [number, number][] = [
-      [0.500, -0.30],  // nose tip
-      [0.480, -0.04],  // nose top
-      [0.330, 0.02],   // hood
-      [0.140, 0.06],   // windshield base (beltline)
-      [0.020, 0.10],   // beltline front
-      [-0.220, 0.10],  // beltline rear
-      [-0.360, 0.06],  // rear deck
-      [-0.460, 0.02],  // trunk lip
-      [-0.500, -0.05], // tail top
-      [-0.500, -0.36], // tail bottom
-      [-0.400, -0.42], // diffuser kick
-      [0.400, -0.42],  // underbody front
-    ];
-    P.forEach(([pz, py], i) => {
-      const sx = oz + pz * len;
-      const sy = oy + py * hgt;
-      if (i === 0) bodyShape.moveTo(sx, sy); else bodyShape.lineTo(sx, sy);
-    });
-    bodyShape.closePath();
-    const bodyGeo = new THREE.ExtrudeGeometry(bodyShape, {
-      depth: bodyDepth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel * 0.7, bevelSegments: 3, steps: 1, curveSegments: 6,
-    });
-    bodyGeo.rotateY(-Math.PI / 2); // profile x -> world z, extrusion -> world x
-    bodyGeo.translate(ox + bodyDepth / 2, 0, 0); // center the extrusion on the hitbox
-    const body = new THREE.Mesh(bodyGeo, paint);
+    // ---- lofted hull: rings of a rounded rectangle joined along z ----
+    // Each station: { z, yBot, yTop, hwBot, hwTop }. The bottom is a narrow tub,
+    // the top flares out over the wheels like fenders. +z = nose.
+    const SEGS = 18;
+    const loft = (stations: { z: number; yBot: number; yTop: number; hwBot: number; hwTop: number }[]) => {
+      const pos: number[] = [];
+      const idx: number[] = [];
+      const N = 2.6; // superellipse exponent: rounded-square cross-section
+      for (const st of stations) {
+        const yc = (st.yBot + st.yTop) / 2;
+        const hh = Math.max(0.005, (st.yTop - st.yBot) / 2);
+        for (let i = 0; i < SEGS; i++) {
+          const t = (i / SEGS) * Math.PI * 2;
+          const c = Math.cos(t), s = Math.sin(t);
+          const hw = st.hwBot + (st.hwTop - st.hwBot) * ((s + 1) / 2);
+          const x = Math.sign(c) * Math.pow(Math.abs(c), 2 / N) * hw;
+          const y = yc + Math.sign(s) * Math.pow(Math.abs(s), 2 / N) * hh;
+          pos.push(x, y, st.z);
+        }
+      }
+      for (let k = 0; k < stations.length - 1; k++) {
+        for (let i = 0; i < SEGS; i++) {
+          const a = k * SEGS + i, b = k * SEGS + ((i + 1) % SEGS);
+          const c2 = (k + 1) * SEGS + i, d = (k + 1) * SEGS + ((i + 1) % SEGS);
+          idx.push(a, b, c2, b, d, c2);
+        }
+      }
+      const endBase = (stations.length - 1) * SEGS;
+      for (let i = 1; i < SEGS - 1; i++) {
+        idx.push(0, i + 1, i); // tail cap faces -z
+        idx.push(endBase, endBase + i, endBase + i + 1); // nose cap faces +z
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+      geo.setIndex(idx);
+      geo.computeVertexNormals();
+      return geo;
+    };
+
+    // main body: low tub between the wheels, fender shelf above them
+    const body = new THREE.Mesh(loft([
+      { z: -0.450, yBot: 0.12, yTop: 0.20, hwBot: 0.28, hwTop: 0.31 },
+      { z: -0.380, yBot: 0.10, yTop: 0.22, hwBot: 0.30, hwTop: 0.35 },
+      { z: -0.340, yBot: 0.12, yTop: 0.23, hwBot: 0.30, hwTop: 0.36 }, // over rear wheels
+      { z: -0.200, yBot: 0.05, yTop: 0.24, hwBot: 0.31, hwTop: 0.41 },
+      { z: 0.000, yBot: 0.045, yTop: 0.25, hwBot: 0.32, hwTop: 0.43 },
+      { z: 0.250, yBot: 0.05, yTop: 0.24, hwBot: 0.31, hwTop: 0.42 },
+      { z: 0.450, yBot: 0.08, yTop: 0.21, hwBot: 0.28, hwTop: 0.38 },
+      { z: 0.510, yBot: 0.085, yTop: 0.20, hwBot: 0.27, hwTop: 0.36 }, // over front wheels
+      { z: 0.600, yBot: 0.09, yTop: 0.17, hwBot: 0.24, hwTop: 0.31 },
+      { z: 0.680, yBot: 0.105, yTop: 0.14, hwBot: 0.19, hwTop: 0.24 },
+      { z: 0.720, yBot: 0.115, yTop: 0.13, hwBot: 0.13, hwTop: 0.16 },
+    ]), paint);
     body.castShadow = true;
     root.add(body);
 
-    // ---- canopy: smoked glass greenhouse ----
-    const canopyDepth = wid * 0.6;
-    const canopyShape = new THREE.Shape();
-    const CP: [number, number][] = [
-      [0.160, 0.04],
-      [0.020, 0.34],   // windshield top
-      [-0.200, 0.34],  // roof
-      [-0.330, 0.05],  // rear glass base
-      [-0.330, -0.02],
-      [0.160, -0.02],
-    ];
-    CP.forEach(([pz, py], i) => {
-      const sx = oz + pz * len;
-      const sy = oy + py * hgt;
-      if (i === 0) canopyShape.moveTo(sx, sy); else canopyShape.lineTo(sx, sy);
-    });
-    canopyShape.closePath();
-    const canopyGeo = new THREE.ExtrudeGeometry(canopyShape, {
-      depth: canopyDepth, bevelEnabled: true, bevelThickness: bevel * 0.6, bevelSize: bevel * 0.4, bevelSegments: 2, steps: 1,
-    });
-    canopyGeo.rotateY(-Math.PI / 2);
-    canopyGeo.translate(ox + canopyDepth / 2, 0, 0);
-    const canopy = new THREE.Mesh(canopyGeo, glass);
+    // ---- canopy: smoked glass greenhouse flowing into the rear deck ----
+    const canopy = new THREE.Mesh(loft([
+      { z: 0.300, yBot: 0.22, yTop: 0.255, hwBot: 0.17, hwTop: 0.19 },
+      { z: 0.150, yBot: 0.22, yTop: 0.30, hwBot: 0.20, hwTop: 0.22 },
+      { z: 0.000, yBot: 0.22, yTop: 0.355, hwBot: 0.22, hwTop: 0.235 },
+      { z: -0.150, yBot: 0.22, yTop: 0.375, hwBot: 0.22, hwTop: 0.235 },
+      { z: -0.280, yBot: 0.21, yTop: 0.32, hwBot: 0.21, hwTop: 0.22 },
+      { z: -0.360, yBot: 0.20, yTop: 0.24, hwBot: 0.17, hwTop: 0.185 },
+    ]), glass);
     canopy.castShadow = true;
     root.add(canopy);
-    // side mirrors on stalks
-    addBox(wid * 0.07, hgt * 0.022, len * 0.025, carbon, ox - wid * 0.34, oy + hgt * 0.12, oz + len * 0.07);
-    addBox(wid * 0.07, hgt * 0.022, len * 0.025, carbon, ox + wid * 0.34, oy + hgt * 0.12, oz + len * 0.07);
 
-    // ---- aero: front splitter, rear diffuser, side skirts, wing ----
-    addBox(wid * 0.92, hgt * 0.05, len * 0.14, carbon, ox, oy - hgt * 0.44, oz + len * 0.43);
-    addBox(wid * 0.88, hgt * 0.06, len * 0.10, carbon, ox, oy - hgt * 0.40, oz - len * 0.45);
-    addBox(wid * 0.05, hgt * 0.10, len * 0.5, carbon, ox - wid * 0.43, oy - hgt * 0.34, oz);
-    addBox(wid * 0.05, hgt * 0.10, len * 0.5, carbon, ox + wid * 0.43, oy - hgt * 0.34, oz);
-    addBox(wid * 0.9, hgt * 0.055, len * 0.10, paint, ox, oy + hgt * 0.30, oz - len * 0.44);
-    addBox(wid * 0.05, hgt * 0.16, len * 0.03, carbon, ox - wid * 0.28, oy + hgt * 0.22, oz - len * 0.44);
-    addBox(wid * 0.05, hgt * 0.16, len * 0.03, carbon, ox + wid * 0.28, oy + hgt * 0.22, oz - len * 0.44);
-    addBox(wid * 0.02, hgt * 0.11, len * 0.11, carbon, ox - wid * 0.45, oy + hgt * 0.29, oz - len * 0.44);
-    addBox(wid * 0.02, hgt * 0.11, len * 0.11, carbon, ox + wid * 0.45, oy + hgt * 0.29, oz - len * 0.44);
-    // hood vents
-    addBox(wid * 0.16, hgt * 0.012, len * 0.08, carbon, ox - wid * 0.12, oy + hgt * 0.045, oz + len * 0.26);
-    addBox(wid * 0.16, hgt * 0.012, len * 0.08, carbon, ox + wid * 0.12, oy + hgt * 0.045, oz + len * 0.26);
+    // ---- aero & trim ----
+    // rear wing, mounted on the deck (not floating)
+    addBox(0.78, 0.014, 0.10, paint, ox, 0.305, -0.415);
+    addBox(0.016, 0.10, 0.11, carbon, ox - 0.36, 0.255, -0.415);
+    addBox(0.016, 0.10, 0.11, carbon, ox + 0.36, 0.255, -0.415);
+    addBox(0.014, 0.09, 0.028, carbon, ox - 0.20, 0.235, -0.415);
+    addBox(0.014, 0.09, 0.028, carbon, ox + 0.20, 0.235, -0.415);
+    // splitter + diffuser + side skirts
+    addBox(0.62, 0.016, 0.10, carbon, ox, 0.075, 0.60);
+    addBox(0.56, 0.02, 0.08, carbon, ox, 0.09, -0.47);
+    addBox(0.02, 0.03, 0.42, carbon, ox - 0.315, 0.055, 0.02);
+    addBox(0.02, 0.03, 0.42, carbon, ox + 0.315, 0.055, 0.02);
+    // headlights on the nose slope, full-width tail bar
+    addBox(0.115, 0.018, 0.02, headMat, ox - 0.115, 0.155, 0.645);
+    addBox(0.115, 0.018, 0.02, headMat, ox + 0.115, 0.155, 0.645);
+    addBox(0.46, 0.02, 0.02, tailMat, ox, 0.165, -0.452);
+    // neon side trim + roof stripe
+    addBox(0.01, 0.012, 0.46, neonMat, ox - 0.395, 0.16, 0.0);
+    addBox(0.01, 0.012, 0.46, neonMat, ox + 0.395, 0.16, 0.0);
+    addBox(0.10, 0.012, 0.30, neonMat, ox, 0.378, -0.09);
+    // mirrors
+    addBox(0.05, 0.02, 0.02, carbon, ox - 0.245, 0.275, 0.22);
+    addBox(0.05, 0.02, 0.02, carbon, ox + 0.245, 0.275, 0.22);
 
-    // ---- lights ----
-    addBox(wid * 0.24, hgt * 0.05, 0.025, headMat, ox - wid * 0.24, oy - hgt * 0.02, oz + len * 0.49);
-    addBox(wid * 0.24, hgt * 0.05, 0.025, headMat, ox + wid * 0.24, oy - hgt * 0.02, oz + len * 0.49);
-    // front canards
-    addBox(wid * 0.03, hgt * 0.015, len * 0.06, carbon, ox - wid * 0.41, oy - hgt * 0.20, oz + len * 0.38);
-    addBox(wid * 0.03, hgt * 0.015, len * 0.06, carbon, ox + wid * 0.41, oy - hgt * 0.20, oz + len * 0.38);
-    addBox(wid * 0.85, hgt * 0.06, 0.03, tailMat, ox, oy - hgt * 0.06, oz - len * 0.495);
-
-    // ---- roof racing stripe (team glow, reads instantly from the chase cam) ----
-    addBox(wid * 0.3, hgt * 0.02, len * 0.32, neonMat, ox, oy + hgt * 0.35, oz - len * 0.06);
-
-    // ---- neon side trim (team color) ----
-    addBox(wid * 0.015, hgt * 0.018, len * 0.52, neonMat, ox - wid * 0.445, oy - hgt * 0.08, oz + len * 0.02);
-    addBox(wid * 0.015, hgt * 0.018, len * 0.52, neonMat, ox + wid * 0.445, oy - hgt * 0.08, oz + len * 0.02);
-
-    // ---- boost nozzles (two exhausts, emissive cores animate while boosting) ----
+    // ---- boost nozzles (emissive cores animate while boosting) ----
     const nozzles: THREE.Mesh[] = [];
-    for (const sx of [-0.22, 0.22]) {
-      const housing = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.098, 0.1, 12, 1, true), carbon);
+    for (const sx of [-0.14, 0.14]) {
+      const housing = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.088, 0.09, 12, 1, true), carbon);
       housing.rotation.x = Math.PI / 2;
-      housing.position.set(ox + wid * sx, oy - hgt * 0.20, oz - len * 0.51);
+      housing.position.set(ox + sx, 0.135, -0.45);
       root.add(housing);
       const core = new THREE.Mesh(
-        new THREE.CircleGeometry(0.06, 12),
+        new THREE.CircleGeometry(0.052, 12),
         new THREE.MeshStandardMaterial({ color: "#1a0d02", emissive: "#f97316", emissiveIntensity: 0.3 }),
       );
-      core.position.set(ox + wid * sx, oy - hgt * 0.20, oz - len * 0.515);
+      core.position.set(ox + sx, 0.135, -0.455);
       core.rotation.y = Math.PI;
       root.add(core);
       nozzles.push(core);
@@ -845,7 +847,7 @@ export class GameEngine {
       }),
     );
     underglow.rotation.x = -Math.PI / 2;
-    underglow.position.set(ox, -0.14, oz);
+    underglow.position.set(ox, -0.13, oz);
     root.add(underglow);
 
     // 4 real suspension wheels (FR=0, FL=1, RR=2, RL=3 — RocketSim order)
@@ -853,7 +855,6 @@ export class GameEngine {
     const rimMat = new THREE.MeshStandardMaterial({ color: "#d8e0ea", roughness: 0.3, metalness: 0.5 });
     const capMat = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.3, metalness: 0.6, emissive: teamColor.clone().multiplyScalar(0.25) });
     const discMat = new THREE.MeshStandardMaterial({ color: "#9aa3b2", roughness: 0.35, metalness: 0.75 });
-    const wellMat = new THREE.MeshStandardMaterial({ color: "#05070b", roughness: 1.0 });
     const wheels: WheelVisual[] = [];
     for (let i = 0; i < 4; i++) {
       const front = i < 2;
@@ -881,30 +882,16 @@ export class GameEngine {
       const cap = new THREE.Mesh(new THREE.CylinderGeometry(rM * 0.2, rM * 0.2, rM * 0.96, 10), capMat);
       cap.rotation.z = Math.PI / 2;
       spin.add(cap);
-      if (steer) { steer.add(spin); hub.add(steer); }
-      else hub.add(spin);
-      hub.position.set(-conn.y * UU, (conn.z - restLenUU) * UU, conn.x * UU);
-      root.add(hub);
-
-      // fender arch hugging the wheel
-      const fender = new THREE.Mesh(new THREE.TorusGeometry(rM * 1.18, wid * 0.045, 6, 12, Math.PI), paintDark);
-      fender.rotation.y = Math.PI / 2;
-      fender.position.copy(hub.position);
-      root.add(fender);
-
-      // dark wheel well so you never see through the body
-      const well = new THREE.Mesh(new THREE.BoxGeometry(rM * 1.1, rM * 1.9, rM * 2.0), wellMat);
-      well.position.set(hub.position.x - Math.sign(hub.position.x || 1) * rM * 0.45, hub.position.y + rM * 0.15, hub.position.z);
-      root.add(well);
-
-      // brake disc (spins with the wheel) + team caliper (stays with the hub)
       const disc = new THREE.Mesh(new THREE.CylinderGeometry(rM * 0.44, rM * 0.44, rM * 0.05, 16), discMat);
       disc.rotation.z = Math.PI / 2;
       spin.add(disc);
       const caliper = new THREE.Mesh(new THREE.BoxGeometry(rM * 0.09, rM * 0.3, rM * 0.16), capMat);
       caliper.position.set(0, rM * 0.28, -rM * 0.26);
+      if (steer) { steer.add(spin); hub.add(steer); }
+      else hub.add(spin);
       hub.add(caliper);
-
+      hub.position.set(-conn.y * UU, (conn.z - restLenUU) * UU, conn.x * UU);
+      root.add(hub);
       wheels.push({ steer, hub, spin, radiusUU, conn, restLenUU });
     }
 

@@ -21,7 +21,6 @@ export interface GameSettings {
   steeringSensitivity: number;  // 1.0..10.0 (RL default 1.0)
   aerialSensitivity: number;    // 1.0..10.0 (RL default 1.0)
   invertY: boolean;
-  kbmMouse: boolean;            // LMB = boost, RMB = jump (optional)
   // Car & Training
   carPreset: CarPresetId;
   showHitboxes: boolean;
@@ -50,7 +49,6 @@ export const DEFAULT_SETTINGS: GameSettings = {
   steeringSensitivity: 1.0,
   aerialSensitivity: 1.0,
   invertY: false,
-  kbmMouse: false,
   carPreset: "octane",
   showHitboxes: false,
   infiniteBoostFreePlay: true,

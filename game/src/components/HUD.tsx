@@ -153,7 +153,7 @@ export default function HUD({
         <button onClick={onToggleHitboxes} title="Hitboxes & Wheel Rays (H)" className={`p-2 border backdrop-blur-md transition-all ${hitboxes ? "bg-emerald-400/20 border-emerald-300/50 text-emerald-200" : "bg-black/40 border-white/15 text-white/60 hover:text-white"} ol-cut-sm`}>
           <Box size={17} />
         </button>
-        <button onClick={onToggleBallCam} title="Ball Cam (F)" className={`p-2 border backdrop-blur-md transition-all ${ballCam ? "bg-cyan-400/20 border-cyan-300/50 text-cyan-200" : "bg-black/40 border-white/15 text-white/60 hover:text-white"} ol-cut-sm`}>
+        <button onClick={onToggleBallCam} title="Ball Cam (SPACE / F)" className={`p-2 border backdrop-blur-md transition-all ${ballCam ? "bg-cyan-400/20 border-cyan-300/50 text-cyan-200" : "bg-black/40 border-white/15 text-white/60 hover:text-white"} ol-cut-sm`}>
           <Crosshair size={17} />
         </button>
         <button onClick={onToggleMute} title="Mute" className="p-2 bg-black/40 border border-white/15 text-white/60 hover:text-white backdrop-blur-md transition-all ol-cut-sm">
@@ -208,13 +208,13 @@ export default function HUD({
             <div className="text-[8px] tracking-[0.4em] text-amber-200/50 mt-0.5">BOOST</div>
           </div>
         </div>
-        <div className="mt-1.5 text-[8px] md:text-[9px] tracking-[0.3em] text-white/35">SHIFT · FLAME ON</div>
+        <div className="mt-1.5 text-[8px] md:text-[9px] tracking-[0.3em] text-white/35">LMB · FLAME ON</div>
       </div>
 
       {/* ===== bottom-center hint ===== */}
       <div className="absolute bottom-6 left-1/2 -translate-x-1/2 hidden md:flex items-center gap-3 opacity-70">
         <span className="flex items-center gap-1.5 text-[9px] tracking-[0.26em] text-white/55">
-          <Crosshair size={12} className="text-cyan-300" /> {ballCam ? "BALL CAM" : "CAR CAM"} (F)
+          <Crosshair size={12} className="text-cyan-300" /> {ballCam ? "BALL CAM" : "CAR CAM"} (SPACE)
         </span>
         <span className="text-white/20">·</span>
         <span className="text-[9px] tracking-[0.24em] text-white/45">

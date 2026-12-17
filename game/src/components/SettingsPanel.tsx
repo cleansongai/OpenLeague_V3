@@ -1,7 +1,111 @@
-import { Camera, Volume2, VolumeX, RotateCcw, X, SlidersHorizontal, Gamepad2, Car } from "lucide-react";
+import { Camera, Volume2, VolumeX, RotateCcw, X, SlidersHorizontal, Gamepad2, Car, Keyboard, Mouse } from "lucide-react";
+import { useEffect, useState } from "react";
 import type { GameSettings } from "../settings";
 import { DEFAULT_SETTINGS } from "../settings";
 import { CAR_PRESETS } from "../game/physics/constants";
+import {
+  loadBindings, saveBindings, resetBindings, prettyCode,
+  ACTION_LABELS, type Bindings, type ActionId,
+} from "../game/bindings";
+
+function BindingsEditor() {
+  const [bindings, setBindings] = useState<Bindings>(() => structuredClone(loadBindings()));
+  const [listening, setListening] = useState<{ action: ActionId; slot: number } | null>(null);
+
+  useEffect(() => {
+    if (!listening) return;
+    const commit = (code: string) => {
+      setBindings((prev) => {
+        const next = structuredClone(prev);
+        // take the code away from any other action that holds it
+        for (const id of Object.keys(next) as ActionId[]) {
+          next[id] = next[id].filter((c) => c !== code);
+        }
+        next[listening.action][listening.slot] = code;
+        saveBindings(next);
+        return next;
+      });
+      setListening(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") setListening(null);
+      else if (e.key === "Backspace" || e.key === "Delete") {
+        setBindings((prev) => {
+          const next = structuredClone(prev);
+          next[listening.action][listening.slot] = "";
+          saveBindings(next);
+          return next;
+        });
+        setListening(null);
+      } else {
+        commit(e.code);
+      }
+    };
+    const onMouse = (e: MouseEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      commit("Mouse" + e.button);
+    };
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("mousedown", onMouse, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("mousedown", onMouse, true);
+    };
+  }, [listening]);
+
+  const setSlot = (action: ActionId, slot: number) => setListening({ action, slot });
+
+  return (
+    <div className="mt-3 border border-sky-300/15 bg-sky-400/[0.04] ol-cut-sm p-3">
+      <div className="flex items-center justify-between mb-2">
+        <div className="flex items-center gap-2">
+          <Keyboard size={12} className="text-sky-300" />
+          <span className="font-tech text-[8.5px] tracking-[0.3em] text-sky-200/70">KEYBOARD & MOUSE — CLICK A KEY TO REBIND</span>
+        </div>
+        <button
+          onClick={() => setBindings(resetBindings())}
+          className="flex items-center gap-1 text-[9px] font-tech tracking-[0.15em] text-white/40 hover:text-sky-300 transition-colors"
+        >
+          <RotateCcw size={10} /> RL DEFAULTS
+        </button>
+      </div>
+      <div className="grid sm:grid-cols-2 gap-x-4 gap-y-1">
+        {ACTION_LABELS.map(([action, label]) => (
+          <div key={action} className="flex items-center gap-2">
+            <div className="flex-1 min-w-0 text-[9.5px] font-semibold text-white/60 truncate">{label}</div>
+            {[0, 1].map((slot) => {
+              const code = bindings[action][slot] ?? "";
+              const isListening = listening?.action === action && listening.slot === slot;
+              const needsSecondClick = slot === 1 && !code && !isListening;
+              return (
+                <button
+                  key={slot}
+                  onClick={() => setSlot(action, slot)}
+                  className={`min-w-[52px] px-1.5 py-0.5 ol-cut-sm font-tech text-[9px] font-bold tracking-wider border transition-all ${
+                    isListening
+                      ? "bg-amber-400 text-[#241300] border-amber-200 animate-pulse"
+                      : code
+                        ? "bg-white/8 text-sky-100/90 border-white/15 hover:border-sky-300/60"
+                        : "bg-transparent text-white/25 border-white/10 hover:text-white/50"
+                  }`}
+                  title={needsSecondClick ? "Add a second key" : "Click to rebind · Esc cancel · Del clear"}
+                >
+                  {isListening ? "PRESS…" : code ? prettyCode(code) : "—"}
+                </button>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+      <div className="mt-2 flex items-center gap-1.5 text-[8px] font-tech tracking-[0.15em] text-white/30">
+        <Mouse size={10} /> ESC CANCELS · DEL CLEARS · DUPLICATES MOVE AUTOMATICALLY
+      </div>
+    </div>
+  );
+}
 
 interface SettingsPanelProps {
   settings: GameSettings;
@@ -143,8 +247,8 @@ export default function SettingsPanel({ settings, onUpdate, onClose, contextLabe
             <Row label="Steering Sensitivity" value={settings.steeringSensitivity} min={1} max={10} step={0.1} onChange={(v) => onUpdate({ steeringSensitivity: v })} format={(v) => v.toFixed(2)} />
             <Row label="Aerial Sensitivity" value={settings.aerialSensitivity} min={1} max={10} step={0.1} onChange={(v) => onUpdate({ aerialSensitivity: v })} format={(v) => v.toFixed(2)} />
             <Toggle label="Invert Air Pitch" hint="S = nose down, W = nose up" value={settings.invertY} onChange={(v) => onUpdate({ invertY: v })} />
-            <Toggle label="KBM Mouse Mode" hint="LMB = boost, RMB = jump (classic RL KBM)" value={settings.kbmMouse} onChange={(v) => onUpdate({ kbmMouse: v })} />
           </div>
+          <BindingsEditor />
         </div>
 
         {/* AUDIO */}

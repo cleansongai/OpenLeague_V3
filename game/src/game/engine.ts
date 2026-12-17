@@ -7,6 +7,7 @@
  */
 import * as THREE from "three";
 import { AudioSys } from "./audio";
+import { loadBindings, isDown } from "./bindings";
 import { BALL, buildArena, buildCollisionShell, ballTexture, glowSprite } from "./world";
 import {
   ARENA_UU, BALL_UU, CAR_UU, TICK, TICK_RATE, UU, presetIndex,
@@ -887,11 +888,13 @@ export class GameEngine {
     }
     if (e.repeat) return;
     this.keys.add(code);
-    if (code === "Space") this.jumpLatched = true;
-    if (code === "ShiftLeft" || code === "ShiftRight") this.boostLatched = true;
-    if (code === "KeyF") this.toggleBallCam();
-    if (code === "KeyH") this.toggleHitboxes();
-    if (code === "KeyR") this.resetBall();
+    const B = loadBindings();
+    const inGame = this.phase === "playing" || this.phase === "countdown";
+    if (inGame && B.jump.includes(code)) this.jumpLatched = true;
+    if (inGame && B.boost.includes(code)) this.boostLatched = true;
+    if (B.ballCam.includes(code)) this.toggleBallCam();
+    if (B.hitboxes.includes(code)) this.toggleHitboxes();
+    if (B.resetBall.includes(code)) this.resetBall();
     if (code.startsWith("Digit") && this.mode === "freeplay") {
       this.freePlaySetup(Number(code.slice(5)));
     }
@@ -902,10 +905,15 @@ export class GameEngine {
   };
 
   private onMouseDown = (e: MouseEvent) => {
-    if (!this.settingsRef.current.kbmMouse || this.phase !== "playing" && this.phase !== "countdown") return;
+    if (this.phase !== "playing" && this.phase !== "countdown") return;
     this.mouseButtons.add(e.button);
-    if (e.button === 0) this.boostLatched = true;
-    if (e.button === 2) this.jumpLatched = true;
+    const B = loadBindings();
+    const code = "Mouse" + e.button;
+    if (B.jump.includes(code)) this.jumpLatched = true;
+    if (B.boost.includes(code)) this.boostLatched = true;
+    if (B.ballCam.includes(code)) this.toggleBallCam();
+    if (B.hitboxes.includes(code)) this.toggleHitboxes();
+    if (B.resetBall.includes(code)) this.resetBall();
   };
 
   private onMouseUp = (e: MouseEvent) => {
@@ -913,7 +921,7 @@ export class GameEngine {
   };
 
   private onContextMenu = (e: MouseEvent) => {
-    if (this.settingsRef.current.kbmMouse) e.preventDefault();
+    e.preventDefault();
   };
 
   private onResize = () => {
@@ -965,22 +973,22 @@ export class GameEngine {
   private readPlayerControls(): CarControls {
     const k = this.keys;
     const s = this.settingsRef.current;
-    let throttle = (k.has("KeyW") || k.has("ArrowUp") ? 1 : 0) - (k.has("KeyS") || k.has("ArrowDown") ? 1 : 0);
-    let steer = (k.has("KeyD") || k.has("ArrowRight") ? 1 : 0) - (k.has("KeyA") || k.has("ArrowLeft") ? 1 : 0);
+    const B = loadBindings();
+    let throttle = (isDown(B, "throttle", k, this.mouseButtons) ? 1 : 0) - (isDown(B, "reverse", k, this.mouseButtons) ? 1 : 0);
+    let steer = (isDown(B, "steerRight", k, this.mouseButtons) ? 1 : 0) - (isDown(B, "steerLeft", k, this.mouseButtons) ? 1 : 0);
     // RocketSim: pitch = -1 is nose down (W / forward flip), pitch = +1 is nose up (S / back flip)
     let pitch = s.invertY ? throttle : -throttle;
     let yaw = steer;
-    let roll = (k.has("KeyE") || k.has("KeyC") ? 1 : 0) - (k.has("KeyQ") || k.has("KeyZ") ? 1 : 0);
-    let handbrake = k.has("ControlLeft") || k.has("ControlRight");
-    // Free air roll modifier on Ctrl (converts yaw into roll, leaves ground steer intact)
+    let roll = (isDown(B, "airRollRight", k, this.mouseButtons) ? 1 : 0) - (isDown(B, "airRollLeft", k, this.mouseButtons) ? 1 : 0);
+    let handbrake = isDown(B, "powerslide", k, this.mouseButtons);
+    // Free air roll modifier on the powerslide key (converts yaw into roll,
+    // leaves ground steer intact) — Shift+A/D = air roll, exactly like RL
     if (handbrake && roll === 0 && yaw !== 0) {
       roll = yaw;
       yaw = 0;
     }
-    const mouseBoost = s.kbmMouse && this.mouseButtons.has(0);
-    const mouseJump = s.kbmMouse && this.mouseButtons.has(2);
-    let jump = k.has("Space") || mouseJump || this.jumpLatched;
-    let boost = k.has("ShiftLeft") || k.has("ShiftRight") || mouseBoost || this.boostLatched;
+    let jump = isDown(B, "jump", k, this.mouseButtons) || this.jumpLatched;
+    let boost = isDown(B, "boost", k, this.mouseButtons) || this.boostLatched;
 
     const pad = [...(navigator.getGamepads?.() ?? [])].find((g) => g && g.connected);
     if (pad) {

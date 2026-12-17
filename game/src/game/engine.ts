@@ -250,6 +250,8 @@ export class GameEngine {
   private arenaStatic: THREE.Group | null = null;
   private carMarker: THREE.Mesh | null = null;
   private ballMarker: THREE.Mesh | null = null;
+  private sideJumpHold = 0;
+  private lastCtrl: CarControls | null = null;
   /** On-screen (touch) controls merged into the player input each tick. */
   private touch: { throttle: number; steer: number; pitch: number; jump: boolean; boost: boolean; handbrake: boolean } =
     { throttle: 0, steer: 0, pitch: 0, jump: false, boost: false, handbrake: false };
@@ -562,6 +564,7 @@ export class GameEngine {
       _scene: this.scene,
       _camera: this.camera,
       _sideCam: () => this.sideCam,
+      _lastCtrl: () => this.lastCtrl,
       _state: () => ({ paused: this.paused, phase: this.phase, mode: this.mode, playerId: this.findPlayer()?.id ?? -1, sideswipe: this.sideswipe }),
       setTouchControls: (t: Partial<{ throttle: number; steer: number; pitch: number; jump: boolean; boost: boolean; handbrake: boolean }>) => this.setTouchControls(t),
       _carRoots: () => [...this.cars.values()].map((v) => v.root),
@@ -1174,6 +1177,17 @@ export class GameEngine {
       else if (ext) ctrl = ext;
       else if (cv.isPlayer) ctrl = this.readPlayerControls();
       else ctrl = botControls(cv.bot!, cs, snap.ball, snap.pads, cv.slot, teamCounts[cs.team], prof, TICK, this.time);
+      if (cv.isPlayer) this.lastCtrl = ctrl;
+      if (this.sideswipe && cv.isPlayer) {
+        // 1) snappy Sideswipe jumps: cap the RL "hold for height" boost window
+        if (ctrl.jump) this.sideJumpHold += TICK; else this.sideJumpHold = 0;
+        if (this.sideJumpHold > 0.09) ctrl = { ...ctrl, jump: false };
+        // 2) the second tap must ALWAYS dodge: with no stick direction the
+        //    game does nothing, so aim a front flip down the nose
+        if (ctrl.jump && !cs.isOnGround && !cs.hasDoubleJumped && !cs.hasFlipped && ctrl.pitch === 0 && ctrl.yaw === 0 && ctrl.roll === 0) {
+          ctrl = { ...ctrl, pitch: -1 };
+        }
+      }
       arena.setControls(cs.id, ctrl);
       cv.touchCooldown = Math.max(0, cv.touchCooldown - TICK);
     }

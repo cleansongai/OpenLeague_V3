@@ -16,6 +16,8 @@ interface HUDProps {
   onToggleBallCam: () => void;
   onToggleHitboxes: () => void;
   onPause: () => void;
+  /** Touch device: drop keyboard hints and corner gauges (buttons replace them). */
+  compact?: boolean;
 }
 
 const GAUGE_R = 52;
@@ -23,7 +25,7 @@ const GAUGE_C = 2 * Math.PI * GAUGE_R;
 
 export default function HUD({
   engineRef, mode, difficultyLabel, ballCam, hitboxes, muted, showScoreboard,
-  blueLabel, orangeLabel, onToggleMute, onToggleBallCam, onToggleHitboxes, onPause,
+  blueLabel, orangeLabel, onToggleMute, onToggleBallCam, onToggleHitboxes, onPause, compact = false,
 }: HUDProps) {
   const boostArcRef = useRef<SVGCircleElement>(null);
   const boostNumRef = useRef<HTMLDivElement>(null);
@@ -123,7 +125,7 @@ export default function HUD({
   return (
     <div className="pointer-events-none absolute inset-0 z-10 font-tech">
       {/* ===== top-center score bug ===== */}
-      <div className="absolute top-3 left-1/2 -translate-x-1/2 flex flex-col items-center">
+      <div className={`absolute top-3 left-1/2 -translate-x-1/2 flex flex-col items-center ${compact ? "scale-[0.82] origin-top" : ""}`}>
         <div className="flex items-stretch ol-cut-sm overflow-hidden border border-white/15 shadow-[0_10px_40px_rgba(0,0,0,0.55)] backdrop-blur-md">
           <div className="flex items-center gap-2 bg-gradient-to-b from-sky-500/85 to-blue-700/85 pl-3 pr-4 py-1.5 min-w-[92px] justify-end">
             <span className="font-display text-[10px] md:text-[11px] font-bold tracking-[0.14em] text-white/95 truncate max-w-[110px]">{blueLabel}</span>
@@ -175,8 +177,8 @@ export default function HUD({
         </div>
       </div>
 
-      {/* ===== bottom-left: speed ===== */}
-      <div className="absolute bottom-6 left-5 md:bottom-8 md:left-8 flex flex-col items-start">
+      {/* ===== bottom-left: speed (desktop only - touch buttons live here) ===== */}
+      {!compact && <div className="absolute bottom-6 left-5 md:bottom-8 md:left-8 flex flex-col items-start">
         <div className="flex items-center gap-2 text-white/40">
           <Gauge size={13} />
           <span className="text-[9px] tracking-[0.35em]">SPEED</span>
@@ -186,10 +188,10 @@ export default function HUD({
           <span className="text-[10px] tracking-[0.25em] text-white/45">KM/H</span>
         </div>
         <div ref={speedUuRef} className="text-[9px] tracking-[0.22em] text-cyan-200/45 tabular-nums -mt-0.5">0 UU/S</div>
-      </div>
+      </div>}
 
-      {/* ===== bottom-right: boost gauge ===== */}
-      <div className="absolute bottom-4 right-4 md:bottom-6 md:right-7 flex flex-col items-center">
+      {/* ===== bottom-right: boost gauge (desktop only) ===== */}
+      {!compact && <div className="absolute bottom-4 right-4 md:bottom-6 md:right-7 flex flex-col items-center">
         <div ref={boostWrapRef} className="relative w-[132px] h-[132px] md:w-[148px] md:h-[148px] rounded-full">
           <svg viewBox="0 0 140 140" className="w-full h-full -rotate-90">
             <circle cx="70" cy="70" r={GAUGE_R} fill="rgba(7,10,17,0.82)" stroke="rgba(255,255,255,0.09)" strokeWidth="11" />
@@ -209,10 +211,10 @@ export default function HUD({
           </div>
         </div>
         <div className="mt-1.5 text-[8px] md:text-[9px] tracking-[0.3em] text-white/35">LMB · FLAME ON</div>
-      </div>
+      </div>}
 
       {/* ===== bottom-center hint ===== */}
-      <div className="absolute bottom-6 left-1/2 -translate-x-1/2 hidden md:flex items-center gap-3 opacity-70">
+      <div className={`absolute bottom-6 left-1/2 -translate-x-1/2 ${compact ? "hidden" : "hidden md:flex"} items-center gap-3 opacity-70`}>
         <span className="flex items-center gap-1.5 text-[9px] tracking-[0.26em] text-white/55">
           <Crosshair size={12} className="text-cyan-300" /> {ballCam ? "BALL CAM" : "CAR CAM"} (SPACE)
         </span>

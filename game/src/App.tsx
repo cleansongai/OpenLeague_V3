@@ -224,6 +224,7 @@ export default function App() {
           onToggleBallCam={() => engineRef.current?.toggleBallCam()}
           onToggleHitboxes={() => engineRef.current?.toggleHitboxes()}
           onPause={togglePause}
+          compact={isTouch}
         />
       )}
 
@@ -287,7 +288,7 @@ export default function App() {
 
       {/* ===== touch controls (phones) ===== */}
       {screen === "match" && isTouch && !paused && !endResult && (
-        <div className="absolute inset-x-0 bottom-16 z-30 flex items-end justify-between px-4 select-none pointer-events-none">
+        <div className="absolute inset-x-0 bottom-5 z-30 flex items-end justify-between px-4 select-none pointer-events-none">
           <div className="flex gap-2 pointer-events-auto touch-none">
             <button {...touchHold(mode === "sideswipe" ? { throttle: -1 } : { steer: -1 })} className="w-16 h-16 rounded-full bg-white/10 border border-white/25 text-white/85 font-display font-black text-lg active:scale-95">◀</button>
             <button {...touchHold(mode === "sideswipe" ? { throttle: 1 } : { steer: 1 })} className="w-16 h-16 rounded-full bg-white/10 border border-white/25 text-white/85 font-display font-black text-lg active:scale-95">▶</button>

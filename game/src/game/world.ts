@@ -319,6 +319,7 @@ export function buildCollisionShell(scene: THREE.Scene, rt: RocketSimRuntime): T
   for (const d of defs) {
     const geo = partToThreeGeometry(rt.getMeshPart(d.part));
     const mesh = new THREE.Mesh(geo, d.mat);
+    mesh.userData.arenaPart = d.part;
     mesh.receiveShadow = d.part === MESH_PARTS.FLOOR_RAMP;
     group.add(mesh);
     if (d.wire) {

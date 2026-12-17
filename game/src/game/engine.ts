@@ -245,6 +245,8 @@ export class GameEngine {
   private accumulator = 0;
   private paused = false;
   private lockRetry: number | null = null;
+  private sideswipe = false;
+  private sideCam: THREE.OrthographicCamera | null = null;
   private disposed = false;
 
   constructor(
@@ -381,6 +383,21 @@ export class GameEngine {
     this.emit({ type: "phase", phase: "attract" });
   }
 
+  /** SIDESWIPE view: same RocketSim game, orthographic side camera and the
+   * lateral axis pinned so play stays in the visible Y-Z plane. */
+  setSideswipe(on: boolean) {
+    this.sideswipe = on;
+    if (!on) this.sideCam = null;
+    // the side view reads like a 2D arena: drop the side walls and ceiling
+    // (floor ramps, goals and posts stay - they ARE the arena outline)
+    if (this.arenaShell) {
+      this.arenaShell.traverse((o) => {
+        const part = (o.userData as { arenaPart?: number }).arenaPart;
+        if (part === 1 || part === 2) o.visible = !on; // WALL, CEIL_RAMP
+      });
+    }
+  }
+
   setPaused(p: boolean) {
     this.paused = p;
     if (p) this.audio.updateDrive(0, false, true);
@@ -486,6 +503,7 @@ export class GameEngine {
       getSnapshot: (): ArenaSnapshot | null => (this.arena ? structuredClone(this.arena.snapshot) : null),
       _scene: this.scene,
       _camera: this.camera,
+      _sideCam: () => this.sideCam,
       _carRoots: () => [...this.cars.values()].map((v) => v.root),
       setControls: (carId: number, controls: CarControls) => { this.externalControls.set(carId, { ...controls }); },
       setActionIndex: (carId: number, idx: number) => {
@@ -757,7 +775,7 @@ export class GameEngine {
       defs.push({ team: 1, name: "HOTROD", isPlayer: false, slot: 1, preset: 2 });
     } else if (mode === "freeplay") {
       defs.push({ team: 0, name: "YOU", isPlayer: true, slot: 0, preset: playerPreset });
-    } else if (mode === "1v1") {
+    } else if (mode === "1v1" || mode === "sideswipe") {
       defs.push({ team: 0, name: "YOU", isPlayer: true, slot: 0, preset: playerPreset });
       defs.push({ team: 1, name: BOT_NAMES[diff][0], isPlayer: false, slot: 0, preset: 0 });
     } else {
@@ -794,6 +812,21 @@ export class GameEngine {
           Math.PI / 2, 0, 0,
           { x: 0, y: 0, z: 0 },
           100, true,
+        );
+      }
+      this.arena.setBallState({ x: 0, y: 0, z: BALL_UU.REST_Z });
+    }
+    if (this.sideswipe) {
+      // tight 2D kickoff: both cars close to the ball so the side view stays readable
+      const player = this.findPlayer();
+      for (const cs of this.arena.snapshot.cars) {
+        const isP = cs.id === player?.id;
+        this.arena.setCarPose(
+          cs.id,
+          { x: 0, y: isP ? -1400 : 1400, z: CAR_UU.REST_Z },
+          isP ? Math.PI / 2 : -Math.PI / 2, 0, 0,
+          { x: 0, y: 0, z: 0 },
+          100 / 3, true,
         );
       }
       this.arena.setBallState({ x: 0, y: 0, z: BALL_UU.REST_Z });
@@ -976,12 +1009,12 @@ export class GameEngine {
     const s = this.settingsRef.current;
     const B = loadBindings();
     let throttle = (isDown(B, "throttle", k, this.mouseButtons) ? 1 : 0) - (isDown(B, "reverse", k, this.mouseButtons) ? 1 : 0);
-    let steer = (isDown(B, "steerRight", k, this.mouseButtons) ? 1 : 0) - (isDown(B, "steerLeft", k, this.mouseButtons) ? 1 : 0);
+    let steer = this.sideswipe ? 0 : (isDown(B, "steerRight", k, this.mouseButtons) ? 1 : 0) - (isDown(B, "steerLeft", k, this.mouseButtons) ? 1 : 0);
     // RocketSim: pitch = -1 is nose down (W / forward flip), pitch = +1 is nose up (S / back flip)
     let pitch = s.invertY ? throttle : -throttle;
     let yaw = steer;
-    let roll = (isDown(B, "airRollRight", k, this.mouseButtons) ? 1 : 0) - (isDown(B, "airRollLeft", k, this.mouseButtons) ? 1 : 0);
-    let handbrake = isDown(B, "powerslide", k, this.mouseButtons);
+    let roll = this.sideswipe ? 0 : (isDown(B, "airRollRight", k, this.mouseButtons) ? 1 : 0) - (isDown(B, "airRollLeft", k, this.mouseButtons) ? 1 : 0);
+    let handbrake = this.sideswipe ? false : isDown(B, "powerslide", k, this.mouseButtons);
     // Free air roll modifier on the powerslide key (converts yaw into roll,
     // leaves ground steer intact) — Shift+A/D = air roll, exactly like RL
     if (handbrake && roll === 0 && yaw !== 0) {
@@ -1068,6 +1101,7 @@ export class GameEngine {
     // Track pre-tick ball vx/vy for save detection
     const preBallVelY = snap.ball.vel.y;
     const events = arena.step(1);
+    if (this.sideswipe) this.applySideswipeConstraints();
 
     // Per-car audio transitions & stats
     for (const cs of arena.snapshot.cars) {
@@ -1245,7 +1279,7 @@ export class GameEngine {
       if (document.body.style.cursor === "none") this.setCursorHidden(false);
     }
     if (!this.arena || this.paused) {
-      this.renderer.render(this.scene, this.camera);
+      this.renderer.render(this.scene, this.viewCam());
       return;
     }
 
@@ -1359,7 +1393,7 @@ export class GameEngine {
     this.audio.updateDrive(spdNorm, !!ps?.isBoosting, this.phase === "attract" || this.phase === "over" || !!ps?.isDemoed);
     this.audio.setCrowdLevel(this.phase === "goal" ? 0.09 : this.phase === "attract" ? 0.02 : 0.045);
 
-    this.renderer.render(this.scene, this.camera);
+    this.renderer.render(this.scene, this.viewCam());
   };
 
   private endMatch() {
@@ -1694,6 +1728,79 @@ export class GameEngine {
     }
     this.camera.lookAt(this.camLook);
     this.camera.updateProjectionMatrix();
+    if (this.sideswipe) this.updateSideCamera();
+  }
+
+  private viewCam(): THREE.Camera {
+    return this.sideswipe && this.sideCam ? this.sideCam : this.camera;
+  }
+
+  /** Orthographic side view: look along the width axis (three Z) so the
+   * field length runs across the screen with a goal at each end. */
+  private updateSideCamera() {
+    if (!this.sideCam) {
+      this.sideCam = new THREE.OrthographicCamera(-10, 10, 10, -10, 0.1, 100);
+      this.sideCam.up.set(0, 1, 0);
+    }
+    const cam = this.sideCam;
+    const aspect = this.aspect;
+    const ball = this.arena?.snapshot.ball;
+    const ps = this.findPlayerSnap();
+    // dynamic zoom: always frame the player car AND the ball together
+    const spread = ball && ps ? Math.abs(ps.pos.y - ball.pos.y) * UU : 12;
+    const halfW = THREE.MathUtils.clamp(spread / 2 + 5.5, 10, 26);
+    const halfH = halfW / Math.max(0.6, aspect);
+    // three X = RS y (field length): follow the midpoint, clamped to the arena
+    const rsY = ball ? (ps ? (ps.pos.y + ball.pos.y) / 2 : ball.pos.y) : 0;
+    const rsZ = ball ? ball.pos.z : 200;
+    const targetX = THREE.MathUtils.clamp(rsY * UU, -51.2 + halfW, 51.2 - halfW);
+    const targetY = THREE.MathUtils.clamp(rsZ * UU + 2.2, 3.0, Math.max(3.0, 20.5 - halfH * 0.6));
+    cam.left = -halfW;
+    cam.right = halfW;
+    cam.top = halfH;
+    cam.bottom = -halfH;
+    cam.near = 0.1;
+    cam.far = 100;
+    // stand on the +Z side looking across: RS +Y is then screen-RIGHT
+    cam.position.set(targetX, targetY, 3.5);
+    cam.lookAt(targetX, targetY, 0);
+    cam.updateProjectionMatrix();
+  }
+
+  /** Pin the lateral axis (RS x): ball and cars stay in the Y-Z plane with an
+   * upright ±Y basis; the rest of their state is untouched RocketSim. */
+  private applySideswipeConstraints() {
+    const arena = this.arena;
+    if (!arena) return;
+    const snap = arena.snapshot;
+    const b = snap.ball;
+    arena.setBallState(
+      { x: 0, y: b.pos.y, z: b.pos.z },
+      { x: 0, y: b.vel.y, z: b.vel.z },
+      { x: b.angVel.x, y: 0, z: 0 },
+    );
+    for (const c of snap.cars) {
+      if (c.isDemoed) continue;
+      let fy = c.rot.forward.y, fz = c.rot.forward.z;
+      const fl = Math.hypot(fy, fz);
+      if (fl < 1e-3) { fy = c.rot.forward.y >= 0 ? 1 : -1; fz = 0; }
+      else { fy /= fl; fz /= fl; }
+      const forward = { x: 0, y: fy, z: fz };
+      const rx = fy >= 0 ? -1 : 1;
+      const right = { x: rx, y: 0, z: 0 };
+      const up = { x: 0, y: fz * rx, z: -fy * rx }; // up = forward x right
+      arena.setCarStateFull(c.id, {
+        pos: { x: 0, y: c.pos.y, z: c.pos.z },
+        vel: { x: 0, y: c.vel.y, z: c.vel.z },
+        angVel: { x: c.angVel.x, y: 0, z: 0 },
+        rot: { forward, right, up },
+        boost: c.boost,
+        isOnGround: c.isOnGround,
+        hasJumped: c.hasJumped,
+        hasDoubleJumped: c.hasDoubleJumped,
+        hasFlipped: c.hasFlipped,
+      });
+    }
   }
 
   private updateHud() {

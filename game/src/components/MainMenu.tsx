@@ -27,7 +27,7 @@ const DIFFICULTIES: { id: Difficulty; name: string; desc: string }[] = [
 ];
 
 export default function MainMenu({ mode, onSelectMode, settings, onUpdateSettings, onLaunch, onOpenHelp, onOpenGarage, onOpenSettings }: MainMenuProps) {
-  const isMatch = mode === "1v1" || mode === "2v2";
+  const isMatch = mode !== "freeplay";
   return (
     <div className="pointer-events-auto absolute inset-0 z-20 flex flex-col justify-between">
       {/* top strip */}

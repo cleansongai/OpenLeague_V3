@@ -8,7 +8,6 @@ import PauseMenu from "./components/PauseMenu";
 import SettingsPanel from "./components/SettingsPanel";
 import HelpPanel from "./components/HelpPanel";
 import Garage from "./components/Garage";
-import Sideswipe from "./components/Sideswipe";
 import EndScreen from "./components/EndScreen";
 
 const BOT_LABEL: Record<string, string> = { rookie: "RUSTY_WRENCH", pro: "GEARHEAD", allstar: "APEXVECTOR" };
@@ -30,7 +29,7 @@ export default function App() {
   const goalId = useRef(0);
 
   const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
-  const [screen, setScreen] = useState<"menu" | "match" | "sideswipe">("menu");
+  const [screen, setScreen] = useState<"menu" | "match">("menu");
   const [mode, setMode] = useState<GameMode>("1v1");
   const [paused, setPaused] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -128,13 +127,7 @@ export default function App() {
     if (!engine) return;
     const m: GameMode = typeof modeOverride === "string" ? modeOverride : mode;
     audioRef.current?.unlock();
-    if (m === "sideswipe") {
-      // 2D mode has its own world/renderer - park the 3D engine while it runs
-      engine.setPaused(true);
-      setScreen("sideswipe");
-      setPaused(false);
-      return;
-    }
+    engine.setSideswipe(m === "sideswipe");
     engine.startMatch(m);
     setScreen("match");
     setEndResult(null);
@@ -174,11 +167,6 @@ export default function App() {
         if (garageOpen) { setGarageOpen(false); return; }
         if (helpOpen) { setHelpOpen(false); return; }
         if (settingsOpen) { setSettingsOpen(false); return; }
-        if (screen === "sideswipe") {
-          setScreen("menu");
-          engineRef.current?.setPaused(false);
-          return;
-        }
         if (screen === "match" && !endResult) togglePause();
         return;
       }
@@ -201,7 +189,7 @@ export default function App() {
   const orangeLabel = mode === "freeplay" ? "OPEN NET" : mode === "2v2" ? "RIVAL DUO" : BOT_LABEL[settings.difficulty] ?? "RIVAL";
   const blueLabel = mode === "2v2" ? "YOU + WINGMAN" : "YOU";
   const difficultyLabel = settings.difficulty === "allstar" ? "ALL-STAR" : settings.difficulty.toUpperCase();
-  const modeLabel = mode === "freeplay" ? "FREE PLAY" : mode === "1v1" ? "1V1 EXHIBITION" : "2V2 EXHIBITION";
+  const modeLabel = mode === "freeplay" ? "FREE PLAY" : mode === "sideswipe" ? "SIDESWIPE" : mode === "1v1" ? "1V1 EXHIBITION" : "2V2 EXHIBITION";
 
   return (
     <div className="fixed inset-0 overflow-hidden bg-[#05070c] text-white">
@@ -320,12 +308,6 @@ export default function App() {
         />
       )}
       {helpOpen && <HelpPanel onClose={() => setHelpOpen(false)} />}
-      {screen === "sideswipe" && (
-        <Sideswipe
-          difficulty={settings.difficulty}
-          onExit={() => { setScreen("menu"); engineRef.current?.setPaused(false); }}
-        />
-      )}
       {garageOpen && (
         <Garage
           settings={settings}

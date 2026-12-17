@@ -7,6 +7,7 @@
  */
 import * as THREE from "three";
 import { AudioSys } from "./audio";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { loadBindings, isDown } from "./bindings";
 import { BALL, buildArena, buildCollisionShell, ballTexture, glowSprite } from "./world";
 import {
@@ -313,7 +314,17 @@ export class GameEngine {
     this.raf = requestAnimationFrame(this.loop);
   }
 
+  private setupEnvironment() {
+    // Procedural studio environment -> real reflections on paint, glass and the ball.
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    this.scene.environment = envRT.texture;
+    this.scene.environmentIntensity = 0.55;
+    pmrem.dispose();
+  }
+
   private async bootPhysics() {
+    this.setupEnvironment();
     const rt = await loadRocketSim();
     if (this.disposed) return;
     this.rt = rt;
@@ -775,6 +786,9 @@ export class GameEngine {
     const canopy = new THREE.Mesh(canopyGeo, glass);
     canopy.castShadow = true;
     root.add(canopy);
+    // side mirrors on stalks
+    addBox(wid * 0.07, hgt * 0.022, len * 0.025, carbon, ox - wid * 0.34, oy + hgt * 0.12, oz + len * 0.07);
+    addBox(wid * 0.07, hgt * 0.022, len * 0.025, carbon, ox + wid * 0.34, oy + hgt * 0.12, oz + len * 0.07);
 
     // ---- aero: front splitter, rear diffuser, side skirts, wing ----
     addBox(wid * 0.92, hgt * 0.05, len * 0.14, carbon, ox, oy - hgt * 0.44, oz + len * 0.43);
@@ -784,10 +798,18 @@ export class GameEngine {
     addBox(wid * 0.9, hgt * 0.055, len * 0.10, paint, ox, oy + hgt * 0.30, oz - len * 0.44);
     addBox(wid * 0.05, hgt * 0.16, len * 0.03, carbon, ox - wid * 0.28, oy + hgt * 0.22, oz - len * 0.44);
     addBox(wid * 0.05, hgt * 0.16, len * 0.03, carbon, ox + wid * 0.28, oy + hgt * 0.22, oz - len * 0.44);
+    addBox(wid * 0.02, hgt * 0.11, len * 0.11, carbon, ox - wid * 0.45, oy + hgt * 0.29, oz - len * 0.44);
+    addBox(wid * 0.02, hgt * 0.11, len * 0.11, carbon, ox + wid * 0.45, oy + hgt * 0.29, oz - len * 0.44);
+    // hood vents
+    addBox(wid * 0.16, hgt * 0.012, len * 0.08, carbon, ox - wid * 0.12, oy + hgt * 0.045, oz + len * 0.26);
+    addBox(wid * 0.16, hgt * 0.012, len * 0.08, carbon, ox + wid * 0.12, oy + hgt * 0.045, oz + len * 0.26);
 
     // ---- lights ----
     addBox(wid * 0.24, hgt * 0.05, 0.025, headMat, ox - wid * 0.24, oy - hgt * 0.02, oz + len * 0.49);
     addBox(wid * 0.24, hgt * 0.05, 0.025, headMat, ox + wid * 0.24, oy - hgt * 0.02, oz + len * 0.49);
+    // front canards
+    addBox(wid * 0.03, hgt * 0.015, len * 0.06, carbon, ox - wid * 0.41, oy - hgt * 0.20, oz + len * 0.38);
+    addBox(wid * 0.03, hgt * 0.015, len * 0.06, carbon, ox + wid * 0.41, oy - hgt * 0.20, oz + len * 0.38);
     addBox(wid * 0.85, hgt * 0.06, 0.03, tailMat, ox, oy - hgt * 0.06, oz - len * 0.495);
 
     // ---- roof racing stripe (team glow, reads instantly from the chase cam) ----
@@ -830,6 +852,8 @@ export class GameEngine {
     const tireMat = new THREE.MeshStandardMaterial({ color: "#0c0e12", roughness: 0.95, metalness: 0.05 });
     const rimMat = new THREE.MeshStandardMaterial({ color: "#d8e0ea", roughness: 0.3, metalness: 0.5 });
     const capMat = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.3, metalness: 0.6, emissive: teamColor.clone().multiplyScalar(0.25) });
+    const discMat = new THREE.MeshStandardMaterial({ color: "#9aa3b2", roughness: 0.35, metalness: 0.75 });
+    const wellMat = new THREE.MeshStandardMaterial({ color: "#05070b", roughness: 1.0 });
     const wheels: WheelVisual[] = [];
     for (let i = 0; i < 4; i++) {
       const front = i < 2;
@@ -867,6 +891,19 @@ export class GameEngine {
       fender.rotation.y = Math.PI / 2;
       fender.position.copy(hub.position);
       root.add(fender);
+
+      // dark wheel well so you never see through the body
+      const well = new THREE.Mesh(new THREE.BoxGeometry(rM * 1.1, rM * 1.9, rM * 2.0), wellMat);
+      well.position.set(hub.position.x - Math.sign(hub.position.x || 1) * rM * 0.45, hub.position.y + rM * 0.15, hub.position.z);
+      root.add(well);
+
+      // brake disc (spins with the wheel) + team caliper (stays with the hub)
+      const disc = new THREE.Mesh(new THREE.CylinderGeometry(rM * 0.44, rM * 0.44, rM * 0.05, 16), discMat);
+      disc.rotation.z = Math.PI / 2;
+      spin.add(disc);
+      const caliper = new THREE.Mesh(new THREE.BoxGeometry(rM * 0.09, rM * 0.3, rM * 0.16), capMat);
+      caliper.position.set(0, rM * 0.28, -rM * 0.26);
+      hub.add(caliper);
 
       wheels.push({ steer, hub, spin, radiusUU, conn, restLenUU });
     }

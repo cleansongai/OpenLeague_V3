@@ -43,6 +43,14 @@ export default function App() {
   const [endResult, setEndResult] = useState<{ won: boolean; draw: boolean; blue: number; orange: number; stats: MatchStats } | null>(null);
   const [ballCam, setBallCam] = useState(true);
   const [tabHeld, setTabHeld] = useState(false);
+  const [isTouch] = useState(() => (typeof navigator !== "undefined" ? navigator.maxTouchPoints > 0 : false));
+
+  const touchHold = useCallback((patch: { throttle?: number; steer?: number; jump?: boolean; boost?: boolean }) => ({
+    onPointerDown: (e: React.PointerEvent) => { e.preventDefault(); (window as unknown as { OpenLeague?: { setTouchControls: (t: object) => void } }).OpenLeague?.setTouchControls(patch); },
+    onPointerUp: () => { (window as unknown as { OpenLeague?: { setTouchControls: (t: object) => void } }).OpenLeague?.setTouchControls(Object.fromEntries(Object.keys(patch).map((k) => [k, typeof (patch as Record<string, unknown>)[k] === "number" ? 0 : false]))); },
+    onPointerLeave: () => { (window as unknown as { OpenLeague?: { setTouchControls: (t: object) => void } }).OpenLeague?.setTouchControls(Object.fromEntries(Object.keys(patch).map((k) => [k, typeof (patch as Record<string, unknown>)[k] === "number" ? 0 : false]))); },
+    onPointerCancel: () => { (window as unknown as { OpenLeague?: { setTouchControls: (t: object) => void } }).OpenLeague?.setTouchControls(Object.fromEntries(Object.keys(patch).map((k) => [k, typeof (patch as Record<string, unknown>)[k] === "number" ? 0 : false]))); },
+  }), []);
 
   const addToast = useCallback((text: string) => {
     const id = ++toastId.current;
@@ -275,6 +283,20 @@ export default function App() {
           onOpenGarage={() => setGarageOpen(true)}
           onOpenSettings={() => { setSettingsContext("menu"); setSettingsOpen(true); }}
         />
+      )}
+
+      {/* ===== touch controls (phones) ===== */}
+      {screen === "match" && isTouch && !paused && !endResult && (
+        <div className="absolute inset-x-0 bottom-16 z-30 flex items-end justify-between px-4 select-none pointer-events-none">
+          <div className="flex gap-2 pointer-events-auto touch-none">
+            <button {...touchHold(mode === "sideswipe" ? { throttle: -1 } : { steer: -1 })} className="w-16 h-16 rounded-full bg-white/10 border border-white/25 text-white/85 font-display font-black text-lg active:scale-95">◀</button>
+            <button {...touchHold(mode === "sideswipe" ? { throttle: 1 } : { steer: 1 })} className="w-16 h-16 rounded-full bg-white/10 border border-white/25 text-white/85 font-display font-black text-lg active:scale-95">▶</button>
+          </div>
+          <div className="flex gap-2 pointer-events-auto touch-none">
+            <button {...touchHold({ boost: true })} className="w-16 h-16 rounded-full bg-amber-400/25 border border-amber-300/50 text-amber-100 font-display font-black text-[10px] active:scale-95">BOOST</button>
+            <button {...touchHold({ jump: true })} className="w-20 h-20 rounded-full bg-cyan-400/25 border border-cyan-300/60 text-cyan-50 font-display font-black text-[11px] active:scale-95">JUMP</button>
+          </div>
+        </div>
       )}
 
       {/* ===== pause ===== */}

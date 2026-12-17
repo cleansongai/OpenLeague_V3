@@ -247,6 +247,9 @@ export class GameEngine {
   private lockRetry: number | null = null;
   private sideswipe = false;
   private sideCam: THREE.OrthographicCamera | null = null;
+  /** On-screen (touch) controls merged into the player input each tick. */
+  private touch: { throttle: number; steer: number; jump: boolean; boost: boolean; handbrake: boolean } =
+    { throttle: 0, steer: 0, jump: false, boost: false, handbrake: false };
   private disposed = false;
 
   constructor(
@@ -398,6 +401,11 @@ export class GameEngine {
     }
   }
 
+  /** Buttons on a phone screen set this while held. */
+  setTouchControls(t: Partial<{ throttle: number; steer: number; jump: boolean; boost: boolean; handbrake: boolean }>) {
+    Object.assign(this.touch, t);
+  }
+
   setPaused(p: boolean) {
     this.paused = p;
     if (p) this.audio.updateDrive(0, false, true);
@@ -504,6 +512,7 @@ export class GameEngine {
       _scene: this.scene,
       _camera: this.camera,
       _sideCam: () => this.sideCam,
+      setTouchControls: (t: Partial<{ throttle: number; steer: number; jump: boolean; boost: boolean; handbrake: boolean }>) => this.setTouchControls(t),
       _carRoots: () => [...this.cars.values()].map((v) => v.root),
       setControls: (carId: number, controls: CarControls) => { this.externalControls.set(carId, { ...controls }); },
       setActionIndex: (carId: number, idx: number) => {
@@ -1010,19 +1019,22 @@ export class GameEngine {
     const B = loadBindings();
     let throttle = (isDown(B, "throttle", k, this.mouseButtons) ? 1 : 0) - (isDown(B, "reverse", k, this.mouseButtons) ? 1 : 0);
     let steer = this.sideswipe ? 0 : (isDown(B, "steerRight", k, this.mouseButtons) ? 1 : 0) - (isDown(B, "steerLeft", k, this.mouseButtons) ? 1 : 0);
+    // touch overlay merges here, before the pitch/yaw/roll derivation
+    if (this.touch.throttle !== 0) throttle = clamp(throttle + this.touch.throttle, -1, 1);
+    if (this.touch.steer !== 0) steer = clamp(steer + this.touch.steer, -1, 1);
     // RocketSim: pitch = -1 is nose down (W / forward flip), pitch = +1 is nose up (S / back flip)
     let pitch = s.invertY ? throttle : -throttle;
     let yaw = steer;
     let roll = this.sideswipe ? 0 : (isDown(B, "airRollRight", k, this.mouseButtons) ? 1 : 0) - (isDown(B, "airRollLeft", k, this.mouseButtons) ? 1 : 0);
-    let handbrake = this.sideswipe ? false : isDown(B, "powerslide", k, this.mouseButtons);
+    let handbrake = this.sideswipe ? false : (isDown(B, "powerslide", k, this.mouseButtons) || this.touch.handbrake);
     // Free air roll modifier on the powerslide key (converts yaw into roll,
     // leaves ground steer intact) — Shift+A/D = air roll, exactly like RL
     if (handbrake && roll === 0 && yaw !== 0) {
       roll = yaw;
       yaw = 0;
     }
-    let jump = isDown(B, "jump", k, this.mouseButtons) || this.jumpLatched;
-    let boost = isDown(B, "boost", k, this.mouseButtons) || this.boostLatched;
+    let jump = isDown(B, "jump", k, this.mouseButtons) || this.jumpLatched || this.touch.jump;
+    let boost = isDown(B, "boost", k, this.mouseButtons) || this.boostLatched || this.touch.boost;
 
     const pad = [...(navigator.getGamepads?.() ?? [])].find((g) => g && g.connected);
     if (pad) {

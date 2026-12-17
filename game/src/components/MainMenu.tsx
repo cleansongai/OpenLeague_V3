@@ -29,7 +29,7 @@ const DIFFICULTIES: { id: Difficulty; name: string; desc: string }[] = [
 export default function MainMenu({ mode, onSelectMode, settings, onUpdateSettings, onLaunch, onOpenHelp, onOpenGarage, onOpenSettings }: MainMenuProps) {
   const isMatch = mode !== "freeplay";
   return (
-    <div className="pointer-events-auto absolute inset-0 z-20 flex flex-col justify-between">
+    <div className="pointer-events-auto absolute inset-0 z-20 flex flex-col justify-between overflow-y-auto ol-scroll pb-14">
       {/* top strip */}
       <div className="flex items-center justify-between px-6 pt-5 md:px-10">
         <div className="flex items-center gap-3">
@@ -48,7 +48,7 @@ export default function MainMenu({ mode, onSelectMode, settings, onUpdateSetting
       </div>
 
       {/* main column */}
-      <div className="px-6 md:px-10 lg:px-14 pb-6 md:pb-8 flex flex-col gap-5 max-w-[1180px]">
+      <div className="px-4 sm:px-6 md:px-10 lg:px-14 pt-4 md:pt-0 pb-6 md:pb-8 flex flex-col gap-4 md:gap-5 max-w-[1180px]">
         {/* logo block */}
         <div className="animate-menu-slide" style={{ animationDelay: "0.05s" }}>
           <div className="flex items-end gap-4 md:gap-6">

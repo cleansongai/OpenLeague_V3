@@ -251,8 +251,8 @@ export class GameEngine {
   private carMarker: THREE.Mesh | null = null;
   private ballMarker: THREE.Mesh | null = null;
   /** On-screen (touch) controls merged into the player input each tick. */
-  private touch: { throttle: number; steer: number; jump: boolean; boost: boolean; handbrake: boolean } =
-    { throttle: 0, steer: 0, jump: false, boost: false, handbrake: false };
+  private touch: { throttle: number; steer: number; pitch: number; jump: boolean; boost: boolean; handbrake: boolean } =
+    { throttle: 0, steer: 0, pitch: 0, jump: false, boost: false, handbrake: false };
   private disposed = false;
 
   constructor(
@@ -449,7 +449,10 @@ export class GameEngine {
   }
 
   /** Buttons on a phone screen set this while held. */
-  setTouchControls(t: Partial<{ throttle: number; steer: number; jump: boolean; boost: boolean; handbrake: boolean }>) {
+  setTouchControls(t: Partial<{ throttle: number; steer: number; pitch: number; jump: boolean; boost: boolean; handbrake: boolean }>) {
+    // a tap between two physics ticks must still register (same latch as mouse)
+    if (t.jump === true && !this.touch.jump) this.jumpLatched = true;
+    if (t.boost === true && !this.touch.boost) this.boostLatched = true;
     Object.assign(this.touch, t);
   }
 
@@ -559,7 +562,8 @@ export class GameEngine {
       _scene: this.scene,
       _camera: this.camera,
       _sideCam: () => this.sideCam,
-      setTouchControls: (t: Partial<{ throttle: number; steer: number; jump: boolean; boost: boolean; handbrake: boolean }>) => this.setTouchControls(t),
+      _state: () => ({ paused: this.paused, phase: this.phase, mode: this.mode, playerId: this.findPlayer()?.id ?? -1, sideswipe: this.sideswipe }),
+      setTouchControls: (t: Partial<{ throttle: number; steer: number; pitch: number; jump: boolean; boost: boolean; handbrake: boolean }>) => this.setTouchControls(t),
       _carRoots: () => [...this.cars.values()].map((v) => v.root),
       setControls: (carId: number, controls: CarControls) => { this.externalControls.set(carId, { ...controls }); },
       setActionIndex: (carId: number, idx: number) => {
@@ -1071,6 +1075,7 @@ export class GameEngine {
     if (this.touch.steer !== 0) steer = clamp(steer + this.touch.steer, -1, 1);
     // RocketSim: pitch = -1 is nose down (W / forward flip), pitch = +1 is nose up (S / back flip)
     let pitch = s.invertY ? throttle : -throttle;
+    if (this.touch.pitch !== 0) pitch = clamp(pitch + this.touch.pitch, -1, 1);
     let yaw = steer;
     let roll = this.sideswipe ? 0 : (isDown(B, "airRollRight", k, this.mouseButtons) ? 1 : 0) - (isDown(B, "airRollLeft", k, this.mouseButtons) ? 1 : 0);
     let handbrake = this.sideswipe ? false : (isDown(B, "powerslide", k, this.mouseButtons) || this.touch.handbrake);
@@ -1139,6 +1144,14 @@ export class GameEngine {
     const arena = this.arena!;
     const snap = arena.snapshot;
     const frozen = this.phase === "countdown";
+    if (frozen) {
+      this.countdownT -= TICK; // sim-time countdown: never stalls on a throttled tab
+      if (this.countdownT <= -0.55) {
+        this.phase = "playing";
+        this.emit({ type: "phase", phase: "playing" });
+        this.audio.kickoff();
+      }
+    }
     const diff = this.settingsRef.current.difficulty;
     const prof = BOT_PROFILES[diff];
     const teamCounts = [0, 0];
@@ -1352,17 +1365,11 @@ export class GameEngine {
     const sdt = dt * this.timeScale;
 
     if (this.phase === "countdown") {
-      this.countdownT -= dt;
       const n = Math.ceil(this.countdownT);
       if (n !== this.countdownLast && n >= 0) {
         this.countdownLast = n;
         if (n > 0) { this.emit({ type: "countdown", value: n }); this.audio.countBeep(false); }
         else { this.emit({ type: "go" }); this.audio.countBeep(true); }
-      }
-      if (this.countdownT <= -0.55) {
-        this.phase = "playing";
-        this.emit({ type: "phase", phase: "playing" });
-        this.audio.kickoff();
       }
     } else if (this.phase === "playing" && this.mode !== "freeplay") {
       if (!this.overtime) {
@@ -1815,12 +1822,15 @@ export class GameEngine {
     // dynamic zoom: always frame the player car AND the ball together
     const spread = ball && ps ? Math.abs(ps.pos.y - ball.pos.y) * UU : 12;
     const halfW = THREE.MathUtils.clamp(spread / 2 + 7, 12, 30);
-    const halfH = halfW / Math.max(0.6, aspect);
+    // vertical: same guarantee - both entities stay inside the view
+    const carZ = ps ? ps.pos.z * UU : 0;
+    const ballZ = ball ? ball.pos.z * UU : 0;
+    const zSpread = Math.abs(carZ - ballZ);
+    const halfH = Math.max(halfW / Math.max(0.6, aspect), zSpread / 2 + 2.5);
     // three X = RS y (field length): follow the midpoint, clamped to the arena
     const rsY = ball ? (ps ? (ps.pos.y + ball.pos.y) / 2 : ball.pos.y) : 0;
-    const rsZ = ball ? ball.pos.z : 200;
     const targetX = THREE.MathUtils.clamp(rsY * UU, -51.2 + halfW, 51.2 - halfW);
-    const targetY = THREE.MathUtils.clamp(rsZ * UU + 2.2, 3.0, Math.max(3.0, 20.5 - halfH * 0.6));
+    const targetY = THREE.MathUtils.clamp((carZ + ballZ) / 2 + 1.2, Math.min(3.2, halfH), Math.max(3.2, 20.5 - halfH * 0.4));
     cam.left = -halfW;
     cam.right = halfW;
     cam.top = halfH;

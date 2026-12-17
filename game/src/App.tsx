@@ -20,6 +20,43 @@ interface GoalBanner {
   orange: number;
 }
 
+function VirtualStick({ onVec }: { onVec: (x: number, y: number) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const active = useRef(false);
+  const [knob, setKnob] = useState({ x: 0, y: 0 });
+  const R = 44; // max knob travel (px)
+  const update = (e: React.PointerEvent) => {
+    const el = ref.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    let dx = e.clientX - (rect.left + rect.width / 2);
+    let dy = e.clientY - (rect.top + rect.height / 2);
+    const d = Math.hypot(dx, dy) || 1;
+    if (d > R) { dx = (dx / d) * R; dy = (dy / d) * R; }
+    let nx = dx / R, ny = dy / R;
+    if (Math.hypot(nx, ny) < 0.14) { nx = 0; ny = 0; } // deadzone
+    setKnob({ x: nx * R, y: ny * R });
+    onVec(nx, ny);
+  };
+  const release = () => { active.current = false; setKnob({ x: 0, y: 0 }); onVec(0, 0); };
+  return (
+    <div
+      ref={ref}
+      className="relative w-36 h-36 rounded-full bg-white/10 border border-white/25 touch-none select-none backdrop-blur-sm"
+      onPointerDown={(e) => { e.preventDefault(); active.current = true; (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); update(e); }}
+      onPointerMove={(e) => { if (active.current) update(e); }}
+      onPointerUp={release}
+      onPointerCancel={release}
+    >
+      <div className="absolute inset-4 rounded-full border border-white/10" />
+      <div
+        className="absolute w-14 h-14 rounded-full bg-white/30 border border-white/45 shadow-[0_0_18px_rgba(255,255,255,0.25)]"
+        style={{ left: `calc(50% - 28px + ${knob.x}px)`, top: `calc(50% - 28px + ${knob.y}px)` }}
+      />
+    </div>
+  );
+}
+
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<GameEngine | null>(null);
@@ -289,9 +326,13 @@ export default function App() {
       {/* ===== touch controls (phones) ===== */}
       {screen === "match" && isTouch && !paused && !endResult && (
         <div className="absolute inset-x-0 bottom-5 z-30 flex items-end justify-between px-4 select-none pointer-events-none">
-          <div className="flex gap-2 pointer-events-auto touch-none">
-            <button {...touchHold(mode === "sideswipe" ? { throttle: -1 } : { steer: -1 })} className="w-16 h-16 rounded-full bg-white/10 border border-white/25 text-white/85 font-display font-black text-lg active:scale-95">◀</button>
-            <button {...touchHold(mode === "sideswipe" ? { throttle: 1 } : { steer: 1 })} className="w-16 h-16 rounded-full bg-white/10 border border-white/25 text-white/85 font-display font-black text-lg active:scale-95">▶</button>
+          <div className="pointer-events-auto">
+            <VirtualStick
+              onVec={(x, y) => {
+                const ol = (window as unknown as { OpenLeague?: { setTouchControls: (t: object) => void } }).OpenLeague;
+                ol?.setTouchControls(mode === "sideswipe" ? { throttle: x, pitch: y } : { steer: x, pitch: y });
+              }}
+            />
           </div>
           <div className="flex gap-2 pointer-events-auto touch-none">
             <button {...touchHold({ boost: true })} className="w-16 h-16 rounded-full bg-amber-400/25 border border-amber-300/50 text-amber-100 font-display font-black text-[10px] active:scale-95">BOOST</button>

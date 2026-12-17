@@ -9,7 +9,6 @@ import type { GameSettings } from "../settings";
 import { CAR_PRESETS, presetIndex, type CarPresetId } from "../game/physics/constants";
 import { buildCarVisual, prefetchCustomModels, type CarVisualParts } from "../game/carVisual";
 import type { PresetInfo } from "../game/physics/rocketsim";
-import ModelLab from "./ModelLab";
 
 interface GarageProps {
   settings: GameSettings;
@@ -37,7 +36,6 @@ export default function Garage({ settings, onUpdate, onClose, onTestDrive }: Gar
   const viewRef = useRef<{ scene: THREE.Scene; holder: THREE.Group; renderer: THREE.WebGLRenderer; cam: THREE.PerspectiveCamera } | null>(null);
   const carRef = useRef<CarVisualParts | null>(null);
   const [team, setTeam] = useState<0 | 1>(0);
-  const [labOpen, setLabOpen] = useState(false);
   const [modelsReady, setModelsReady] = useState(0);
 
   useEffect(() => {
@@ -193,7 +191,7 @@ export default function Garage({ settings, onUpdate, onClose, onTestDrive }: Gar
               ))}
             </div>
             <button
-              onClick={() => setLabOpen(true)}
+              onClick={() => window.open("./modeler.html", "_blank")}
               className="ol-cut-sm flex items-center gap-2 px-3 py-1.5 bg-white/5 border border-white/10 text-white/55 hover:text-white hover:border-cyan-300/40 font-tech text-[9px] tracking-[0.2em] transition-all self-start"
             >
               <FlaskConical size={11} className="text-cyan-300" /> MODEL LAB · IMPORT YOUR OWN CAR
@@ -244,7 +242,6 @@ export default function Garage({ settings, onUpdate, onClose, onTestDrive }: Gar
           </button>
         </div>
 
-        {labOpen && <ModelLab presetId={settings.carPreset} preset={activePreset} onClose={() => setLabOpen(false)} />}
       </div>
     </div>
   );

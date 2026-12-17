@@ -10,12 +10,14 @@ import { OBJLoader } from "three/examples/jsm/loaders/OBJLoader.js";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 import { X, FlaskConical, Upload, Download, RotateCcw } from "lucide-react";
 import type { PresetInfo } from "../game/physics/rocketsim";
-import { UU, type CarPresetId } from "../game/physics/constants";
+import { CAR_PRESETS, UU, type CarPresetId } from "../game/physics/constants";
+import { PRESET_TABLE } from "../game/presetTable";
 
 interface ModelLabProps {
-  presetId: CarPresetId;
-  preset: PresetInfo;
-  onClose: () => void;
+  /** When omitted the lab runs standalone with its own chassis picker. */
+  presetId?: CarPresetId;
+  preset?: PresetInfo;
+  onClose?: () => void;
 }
 
 interface Xform {
@@ -54,6 +56,9 @@ function download(data: ArrayBuffer | string, name: string, mime: string) {
 }
 
 export default function ModelLab({ presetId, preset, onClose }: ModelLabProps) {
+  const [selPreset, setSelPreset] = useState<CarPresetId>("octane");
+  const activeId: CarPresetId = presetId ?? selPreset;
+  const activePreset: PresetInfo = preset ?? PRESET_TABLE[activeId];
   const mountRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const viewRef = useRef<{ scene: THREE.Scene; holder: THREE.Group; ghost: THREE.Group; renderer: THREE.WebGLRenderer; cam: THREE.PerspectiveCamera } | null>(null);
@@ -67,6 +72,7 @@ export default function ModelLab({ presetId, preset, onClose }: ModelLabProps) {
 
   // Esc closes the lab, not the garage underneath it
   useEffect(() => {
+    if (!onClose) return;
     const onEsc = (e: KeyboardEvent) => {
       if (e.code === "Escape") { e.stopPropagation(); onClose(); }
     };
@@ -149,12 +155,12 @@ export default function ModelLab({ presetId, preset, onClose }: ModelLabProps) {
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
-    const len = preset.hitboxSize.x * UU;
-    const wid = preset.hitboxSize.y * UU;
-    const hgt = preset.hitboxSize.z * UU;
-    const ox = -preset.hitboxOffset.y * UU;
-    const oy = preset.hitboxOffset.z * UU;
-    const oz = preset.hitboxOffset.x * UU;
+    const len = activePreset.hitboxSize.x * UU;
+    const wid = activePreset.hitboxSize.y * UU;
+    const hgt = activePreset.hitboxSize.z * UU;
+    const ox = -activePreset.hitboxOffset.y * UU;
+    const oy = activePreset.hitboxOffset.z * UU;
+    const oz = activePreset.hitboxOffset.x * UU;
     view.ghost.clear();
     if (mode === "body") {
       const box = new THREE.BoxGeometry(wid, hgt, len);
@@ -166,16 +172,16 @@ export default function ModelLab({ presetId, preset, onClose }: ModelLabProps) {
       view.ghost.add(shell);
     } else {
       // front-left wheel envelope: same numbers the game uses for the hub
-      const rM = preset.frontRadius * UU;
+      const rM = activePreset.frontRadius * UU;
       const tireW = THREE.MathUtils.clamp(wid * 0.11, rM * 0.6, rM * 1.05);
-      const hubY = (preset.frontOffset.z - (preset.frontRest - 12)) * UU;
+      const hubY = (activePreset.frontOffset.z - (activePreset.frontRest - 12)) * UU;
       const cyl = new THREE.CylinderGeometry(rM, rM, tireW, 18, 1, true);
       const wire = new THREE.Mesh(cyl, new THREE.MeshBasicMaterial({ color: "#22d3ee", wireframe: true, transparent: true, opacity: 0.9 }));
       wire.rotation.z = Math.PI / 2;
-      wire.position.set(preset.frontOffset.y * UU, hubY, preset.frontOffset.x * UU);
+      wire.position.set(activePreset.frontOffset.y * UU, hubY, activePreset.frontOffset.x * UU);
       view.ghost.add(wire);
     }
-  }, [preset, mode]);
+  }, [activePreset, mode]);
 
   // ---------- transform -> holder matrix (T * R * Shear * S) ----------
   useEffect(() => {
@@ -245,9 +251,9 @@ export default function ModelLab({ presetId, preset, onClose }: ModelLabProps) {
       baked,
       (result) => {
         const data = result instanceof ArrayBuffer ? result : new TextEncoder().encode(JSON.stringify(result)).buffer;
-        const fileName = mode === "wheel" ? presetId + "_wheel.glb" : presetId + ".glb";
+        const fileName = mode === "wheel" ? activeId + "_wheel.glb" : activeId + ".glb";
         download(data, fileName, "model/gltf-binary");
-        const entry = { preset: presetId, file: fileName, scale: 1, offset: [0, 0, 0], rotation: [0, 0, 0] };
+        const entry = { preset: activeId, file: fileName, scale: 1, offset: [0, 0, 0], rotation: [0, 0, 0] };
         const manifest = mode === "wheel" ? { wheels: [entry] } : { models: [{ ...entry, hideWheels: false }] };
         download(JSON.stringify(manifest, null, 2), "manifest.json", "application/json");
         setStatus("EXPORTED - PUT BOTH FILES IN CARS_MODELS/");
@@ -257,9 +263,8 @@ export default function ModelLab({ presetId, preset, onClose }: ModelLabProps) {
     );
   };
 
-  return (
-    <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-[3px] animate-fade-in p-4" onClick={onClose}>
-      <div className="ol-plate ol-cut w-full max-w-5xl max-h-[94vh] overflow-y-auto ol-scroll p-5 md:p-6" onClick={(e) => e.stopPropagation()}>
+  const page = (
+      <div className="ol-plate ol-cut w-full max-w-6xl mx-auto p-5 md:p-6" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-3">
             <div className="p-2 bg-cyan-400/15 border border-cyan-300/30 ol-cut-sm">
@@ -270,9 +275,11 @@ export default function ModelLab({ presetId, preset, onClose }: ModelLabProps) {
               <p className="font-tech text-[8px] tracking-[0.3em] text-white/35">IMPORT · FIT TO THE HITBOX GHOST · EXPORT</p>
             </div>
           </div>
-          <button onClick={onClose} className="p-2 text-white/50 hover:text-white hover:bg-white/10 border border-transparent hover:border-white/15 transition-all ol-cut-sm">
-            <X size={19} />
-          </button>
+          {onClose && (
+            <button onClick={onClose} className="p-2 text-white/50 hover:text-white hover:bg-white/10 border border-transparent hover:border-white/15 transition-all ol-cut-sm">
+              <X size={19} />
+            </button>
+          )}
         </div>
 
         <div className="grid md:grid-cols-[1.1fr_1fr] gap-5">
@@ -281,7 +288,23 @@ export default function ModelLab({ presetId, preset, onClose }: ModelLabProps) {
           <div className="flex flex-col gap-2">
             <div className="flex items-center gap-2 pb-1.5 border-b border-white/10">
               <Upload size={12} className="text-cyan-300" />
-              <span className="font-tech text-[9px] tracking-[0.3em] text-cyan-200/70">FIT TO: {presetId.toUpperCase()}</span>
+              {preset ? (
+                <span className="font-tech text-[9px] tracking-[0.3em] text-cyan-200/70">FIT TO: {activeId.toUpperCase()}</span>
+              ) : (
+                <span className="flex items-center gap-1 flex-wrap">
+                  {CAR_PRESETS.map((p) => (
+                    <button
+                      key={p.id}
+                      onClick={() => setSelPreset(p.id)}
+                      className={`ol-cut-sm px-2 py-0.5 font-display text-[9px] font-bold tracking-[0.12em] border transition-all ${
+                        activeId === p.id ? "bg-emerald-400/90 text-[#022c22] border-emerald-200" : "bg-white/5 text-white/55 border-white/10 hover:text-white"
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </span>
+              )}
               {(["body", "wheel"] as const).map((m) => (
                 <button
                   key={m}
@@ -344,6 +367,14 @@ export default function ModelLab({ presetId, preset, onClose }: ModelLabProps) {
           </div>
         </div>
       </div>
-    </div>
   );
+
+  if (onClose) {
+    return (
+      <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-[3px] animate-fade-in p-4" onClick={onClose}>
+        {page}
+      </div>
+    );
+  }
+  return <div className="h-full w-full overflow-y-auto ol-scroll p-4 md:p-6">{page}</div>;
 }

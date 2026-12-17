@@ -247,6 +247,9 @@ export class GameEngine {
   private lockRetry: number | null = null;
   private sideswipe = false;
   private sideCam: THREE.OrthographicCamera | null = null;
+  private arenaStatic: THREE.Group | null = null;
+  private carMarker: THREE.Mesh | null = null;
+  private ballMarker: THREE.Mesh | null = null;
   /** On-screen (touch) controls merged into the player input each tick. */
   private touch: { throttle: number; steer: number; jump: boolean; boost: boolean; handbrake: boolean } =
     { throttle: 0, steer: 0, jump: false, boost: false, handbrake: false };
@@ -290,7 +293,7 @@ export class GameEngine {
     this.scene.add(rim);
     this.scene.fog = new THREE.Fog("#070c14", 150, 420);
 
-    buildArena(this.scene);
+    this.arenaStatic = buildArena(this.scene);
     this.createBall();
     this.createParticles();
 
@@ -391,6 +394,9 @@ export class GameEngine {
   setSideswipe(on: boolean) {
     this.sideswipe = on;
     if (!on) this.sideCam = null;
+    this.ensureSideMarkers();
+    if (this.carMarker) this.carMarker.visible = on;
+    if (this.ballMarker) this.ballMarker.visible = on;
     // the side view reads like a 2D arena: drop the side walls and ceiling
     // (floor ramps, goals and posts stay - they ARE the arena outline)
     if (this.arenaShell) {
@@ -398,6 +404,47 @@ export class GameEngine {
         const part = (o.userData as { arenaPart?: number }).arenaPart;
         if (part === 1 || part === 2) o.visible = !on; // WALL, CEIL_RAMP
       });
+    }
+    // Sideswipe-style green pitch in this mode
+    const tint = (mat: THREE.MeshStandardMaterial, hex: string) => {
+      if (on) {
+        if (mat.userData.origColor === undefined) mat.userData.origColor = mat.color.getHex();
+        mat.color.set(hex);
+      } else if (mat.userData.origColor !== undefined) {
+        mat.color.setHex(mat.userData.origColor as number);
+        delete mat.userData.origColor;
+      }
+    };
+    const floorMesh = this.arenaStatic?.children.find(
+      (c) => (c as THREE.Mesh).isMesh && (c as THREE.Mesh).geometry.type === "PlaneGeometry",
+    ) as THREE.Mesh | undefined;
+    if (floorMesh) tint(floorMesh.material as THREE.MeshStandardMaterial, "#48703b");
+    this.arenaShell?.traverse((o) => {
+      if ((o.userData as { arenaPart?: number }).arenaPart === 0) {
+        tint((o as THREE.Mesh).material as THREE.MeshStandardMaterial, "#48703b");
+      }
+    });
+  }
+
+  /** Sideswipe readability markers: arrow over your car, ring under the ball. */
+  private ensureSideMarkers() {
+    if (!this.carMarker) {
+      this.carMarker = new THREE.Mesh(
+        new THREE.ConeGeometry(0.26, 0.5, 4),
+        new THREE.MeshBasicMaterial({ color: "#34d399", transparent: true, opacity: 0.92 }),
+      );
+      this.carMarker.rotation.x = Math.PI; // point down at the car
+      this.carMarker.visible = false;
+      this.scene.add(this.carMarker);
+    }
+    if (!this.ballMarker) {
+      this.ballMarker = new THREE.Mesh(
+        new THREE.RingGeometry(0.8, 1.0, 40),
+        new THREE.MeshBasicMaterial({ color: "#34d399", transparent: true, opacity: 0.65, side: THREE.DoubleSide }),
+      );
+      this.ballMarker.rotation.x = -Math.PI / 2;
+      this.ballMarker.visible = false;
+      this.scene.add(this.ballMarker);
     }
   }
 
@@ -1563,6 +1610,13 @@ export class GameEngine {
     const b = snap.ball;
     rsVecToThree(b.pos, this.ballMesh.position);
     rsRotToThreeQuat(b.rot, this.ballMesh.quaternion);
+    if (this.sideswipe && this.ballMarker && this.carMarker) {
+      this.ballMarker.visible = true;
+      this.ballMarker.position.set(this.ballMesh.position.x, 0.04, this.ballMesh.position.z);
+      const pv = this.findPlayer();
+      this.carMarker.visible = !!pv;
+      if (pv) this.carMarker.position.set(pv.root.position.x, pv.root.position.y + 1.05, pv.root.position.z);
+    }
 
     // Ball floor indicator ring
     const bx = this.ballMesh.position.x;
@@ -1760,7 +1814,7 @@ export class GameEngine {
     const ps = this.findPlayerSnap();
     // dynamic zoom: always frame the player car AND the ball together
     const spread = ball && ps ? Math.abs(ps.pos.y - ball.pos.y) * UU : 12;
-    const halfW = THREE.MathUtils.clamp(spread / 2 + 5.5, 10, 26);
+    const halfW = THREE.MathUtils.clamp(spread / 2 + 7, 12, 30);
     const halfH = halfW / Math.max(0.6, aspect);
     // three X = RS y (field length): follow the midpoint, clamped to the arena
     const rsY = ball ? (ps ? (ps.pos.y + ball.pos.y) / 2 : ball.pos.y) : 0;

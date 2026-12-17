@@ -1071,11 +1071,19 @@ export class GameEngine {
     let throttle = (isDown(B, "throttle", k, this.mouseButtons) ? 1 : 0) - (isDown(B, "reverse", k, this.mouseButtons) ? 1 : 0);
     let steer = this.sideswipe ? 0 : (isDown(B, "steerRight", k, this.mouseButtons) ? 1 : 0) - (isDown(B, "steerLeft", k, this.mouseButtons) ? 1 : 0);
     // touch overlay merges here, before the pitch/yaw/roll derivation
-    if (this.touch.throttle !== 0) throttle = clamp(throttle + this.touch.throttle, -1, 1);
+    if (this.touch.throttle !== 0) {
+      // "push left = go left": the car turns to face its motion, so convert the
+      // absolute stick direction into the car's current forward frame
+      const face = this.sideswipe ? ((this.findPlayerSnap()?.rot.forward.y ?? 0) >= 0 ? 1 : -1) : 1;
+      throttle = clamp(throttle + this.touch.throttle * face, -1, 1);
+    }
     if (this.touch.steer !== 0) steer = clamp(steer + this.touch.steer, -1, 1);
     // RocketSim: pitch = -1 is nose down (W / forward flip), pitch = +1 is nose up (S / back flip)
     let pitch = s.invertY ? throttle : -throttle;
-    if (this.touch.pitch !== 0) pitch = clamp(pitch + this.touch.pitch, -1, 1);
+    // in sideswipe the stick's vertical axis owns pitch: the drive axis must
+    // not pitch the car too (that double-control felt wrong)
+    if (this.sideswipe && (this.touch.throttle !== 0 || this.touch.pitch !== 0)) pitch = 0;
+    if (this.touch.pitch !== 0) pitch = clamp(pitch + (s.invertY ? -this.touch.pitch : this.touch.pitch), -1, 1);
     let yaw = steer;
     let roll = this.sideswipe ? 0 : (isDown(B, "airRollRight", k, this.mouseButtons) ? 1 : 0) - (isDown(B, "airRollLeft", k, this.mouseButtons) ? 1 : 0);
     let handbrake = this.sideswipe ? false : (isDown(B, "powerslide", k, this.mouseButtons) || this.touch.handbrake);
@@ -1861,6 +1869,11 @@ export class GameEngine {
       const fl = Math.hypot(fy, fz);
       if (fl < 1e-3) { fy = c.rot.forward.y >= 0 ? 1 : -1; fz = 0; }
       else { fy /= fl; fz /= fl; }
+      // Sideswipe-style: on the ground the car turns to face the way it moves
+      if (c.isOnGround && Math.abs(c.vel.y) > 100) {
+        const want = Math.sign(c.vel.y);
+        if (fy * want < 0) fy = -fy;
+      }
       const forward = { x: 0, y: fy, z: fz };
       const rx = fy >= 0 ? -1 : 1;
       const right = { x: rx, y: 0, z: 0 };

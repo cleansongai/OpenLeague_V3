@@ -32,8 +32,17 @@ function VirtualStick({ onVec }: { onVec: (x: number, y: number) => void }) {
     const el = baseRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    let dx = clientX - (rect.left + rect.width / 2);
-    let dy = clientY - (rect.top + rect.height / 2);
+    // pinch-zoom safety: touch coordinates live in the visual viewport while
+    // getBoundingClientRect is in the layout viewport - convert when zoomed
+    let centerX = rect.left + rect.width / 2;
+    let centerY = rect.top + rect.height / 2;
+    const vv = window.visualViewport;
+    if (vv && Math.abs(vv.scale - 1) > 0.01) {
+      centerX = (centerX - vv.offsetLeft) * vv.scale;
+      centerY = (centerY - vv.offsetTop) * vv.scale;
+    }
+    let dx = clientX - centerX;
+    let dy = clientY - centerY;
     const d = Math.hypot(dx, dy) || 1;
     if (d > R) { dx = (dx / d) * R; dy = (dy / d) * R; }
     let nx = dx / R, ny = dy / R;
@@ -51,25 +60,47 @@ function VirtualStick({ onVec }: { onVec: (x: number, y: number) => void }) {
   };
 
   // track the drag on the window: works in every mobile browser, no
-  // pointer-capture quirks, keeps following the finger outside the base
+  // pointer-capture quirks, keeps following the finger outside the base.
+  // Touch events are handled too - some mobile browsers deliver only one
+  // event family reliably, and a drag must never freeze in place.
   useEffect(() => {
     const move = (e: PointerEvent) => { if (pointerId.current === e.pointerId) apply(e.clientX, e.clientY); };
     const up = (e: PointerEvent) => { if (pointerId.current === e.pointerId) release(); };
+    const tmove = (e: TouchEvent) => {
+      const t = e.touches[0];
+      if (t && pointerId.current !== null) { e.preventDefault(); apply(t.clientX, t.clientY); }
+    };
+    const tend = () => { if (pointerId.current !== null) release(); };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", up);
+    window.addEventListener("touchmove", tmove, { passive: false });
+    window.addEventListener("touchend", tend);
+    window.addEventListener("touchcancel", tend);
     return () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", up);
+      window.removeEventListener("touchmove", tmove);
+      window.removeEventListener("touchend", tend);
+      window.removeEventListener("touchcancel", tend);
     };
   }, []);
 
   return (
     <div
       ref={baseRef}
+      role="slider"
+      aria-label="Move stick"
+      aria-valuemin={-1}
+      aria-valuemax={1}
+      aria-valuenow={0}
       className="relative w-36 h-36 rounded-full bg-white/10 border border-white/25 touch-none select-none backdrop-blur-sm"
       onPointerDown={(e) => { e.preventDefault(); pointerId.current = e.pointerId; apply(e.clientX, e.clientY); }}
+      onTouchStart={(e) => {
+        const t = e.touches[0];
+        if (t) { e.preventDefault(); if (pointerId.current === null) pointerId.current = -1; apply(t.clientX, t.clientY); }
+      }}
     >
       <div className="absolute inset-4 rounded-full border border-white/10" />
       <div

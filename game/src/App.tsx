@@ -21,37 +21,61 @@ interface GoalBanner {
 }
 
 function VirtualStick({ onVec }: { onVec: (x: number, y: number) => void }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const active = useRef(false);
-  const [knob, setKnob] = useState({ x: 0, y: 0 });
+  const baseRef = useRef<HTMLDivElement>(null);
+  const knobRef = useRef<HTMLDivElement>(null);
+  const pointerId = useRef<number | null>(null);
+  const onVecRef = useRef(onVec);
+  onVecRef.current = onVec;
   const R = 44; // max knob travel (px)
-  const update = (e: React.PointerEvent) => {
-    const el = ref.current;
+
+  const apply = (clientX: number, clientY: number) => {
+    const el = baseRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    let dx = e.clientX - (rect.left + rect.width / 2);
-    let dy = e.clientY - (rect.top + rect.height / 2);
+    let dx = clientX - (rect.left + rect.width / 2);
+    let dy = clientY - (rect.top + rect.height / 2);
     const d = Math.hypot(dx, dy) || 1;
     if (d > R) { dx = (dx / d) * R; dy = (dy / d) * R; }
     let nx = dx / R, ny = dy / R;
     if (Math.hypot(nx, ny) < 0.14) { nx = 0; ny = 0; } // deadzone
-    setKnob({ x: nx * R, y: ny * R });
-    onVec(nx, ny);
+    if (knobRef.current) {
+      knobRef.current.style.transform = `translate(calc(-50% + ${nx * R}px), calc(-50% + ${ny * R}px))`;
+    }
+    onVecRef.current(nx, ny);
   };
-  const release = () => { active.current = false; setKnob({ x: 0, y: 0 }); onVec(0, 0); };
+
+  const release = () => {
+    pointerId.current = null;
+    if (knobRef.current) knobRef.current.style.transform = "translate(-50%, -50%)";
+    onVecRef.current(0, 0);
+  };
+
+  // track the drag on the window: works in every mobile browser, no
+  // pointer-capture quirks, keeps following the finger outside the base
+  useEffect(() => {
+    const move = (e: PointerEvent) => { if (pointerId.current === e.pointerId) apply(e.clientX, e.clientY); };
+    const up = (e: PointerEvent) => { if (pointerId.current === e.pointerId) release(); };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+    };
+  }, []);
+
   return (
     <div
-      ref={ref}
+      ref={baseRef}
       className="relative w-36 h-36 rounded-full bg-white/10 border border-white/25 touch-none select-none backdrop-blur-sm"
-      onPointerDown={(e) => { e.preventDefault(); active.current = true; (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); update(e); }}
-      onPointerMove={(e) => { if (active.current) update(e); }}
-      onPointerUp={release}
-      onPointerCancel={release}
+      onPointerDown={(e) => { e.preventDefault(); pointerId.current = e.pointerId; apply(e.clientX, e.clientY); }}
     >
       <div className="absolute inset-4 rounded-full border border-white/10" />
       <div
-        className="absolute w-14 h-14 rounded-full bg-white/30 border border-white/45 shadow-[0_0_18px_rgba(255,255,255,0.25)]"
-        style={{ left: `calc(50% - 28px + ${knob.x}px)`, top: `calc(50% - 28px + ${knob.y}px)` }}
+        ref={knobRef}
+        className="absolute left-1/2 top-1/2 w-14 h-14 rounded-full bg-white/30 border border-white/45 shadow-[0_0_18px_rgba(255,255,255,0.25)]"
+        style={{ transform: "translate(-50%, -50%)" }}
       />
     </div>
   );
@@ -80,7 +104,10 @@ export default function App() {
   const [endResult, setEndResult] = useState<{ won: boolean; draw: boolean; blue: number; orange: number; stats: MatchStats } | null>(null);
   const [ballCam, setBallCam] = useState(true);
   const [tabHeld, setTabHeld] = useState(false);
-  const [isTouch] = useState(() => (typeof navigator !== "undefined" ? navigator.maxTouchPoints > 0 : false));
+  const [isTouch] = useState(() => {
+    if (typeof window !== "undefined" && new URLSearchParams(window.location.search).has("touch")) return true;
+    return typeof navigator !== "undefined" ? navigator.maxTouchPoints > 0 : false;
+  });
 
   const touchHold = useCallback((patch: { throttle?: number; steer?: number; jump?: boolean; boost?: boolean }) => ({
     onPointerDown: (e: React.PointerEvent) => { e.preventDefault(); (window as unknown as { OpenLeague?: { setTouchControls: (t: object) => void } }).OpenLeague?.setTouchControls(patch); },

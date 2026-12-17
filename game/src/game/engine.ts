@@ -303,6 +303,8 @@ export class GameEngine {
     canvas.addEventListener("mousedown", this.onMouseDown);
     window.addEventListener("mouseup", this.onMouseUp);
     canvas.addEventListener("contextmenu", this.onContextMenu);
+    document.addEventListener("pointerlockchange", this.onPointerLockChange);
+    document.addEventListener("pointerlockerror", this.onPointerLockError);
     this.onResize();
 
     this.bootPhysics();
@@ -353,6 +355,7 @@ export class GameEngine {
     if (mode === "freeplay") {
       this.phase = "playing";
       this.emit({ type: "phase", phase: "playing" });
+      this.syncPointerLock();
     } else {
       this.startCountdown();
     }
@@ -377,7 +380,47 @@ export class GameEngine {
   setPaused(p: boolean) {
     this.paused = p;
     if (p) this.audio.updateDrive(0, false, true);
+    this.syncPointerLock();
   }
+
+  /* ---------- pointer lock: cursor is captured while driving ---------- */
+  /* Playing/countdown/goal capture the cursor so stray clicks can't leave the
+   * window; Esc releases it (browser-handled) and we pause on that exit so the
+   * menus are always reachable with the cursor visible. */
+
+  private syncPointerLock() {
+    const want = (this.phase === "playing" || this.phase === "countdown" || this.phase === "goal") && !this.paused;
+    if (want) this.acquirePointerLock();
+    else if (document.pointerLockElement) document.exitPointerLock();
+  }
+
+  private acquirePointerLock() {
+    if (document.pointerLockElement === this.canvas) return;
+    const el = this.canvas as HTMLCanvasElement & {
+      requestPointerLock?: (opts?: { unadjustedMovement?: boolean }) => Promise<void> | void;
+    };
+    try {
+      const p = el.requestPointerLock?.({ unadjustedMovement: true });
+      if (p && typeof p.catch === "function") {
+        p.catch(() => { try { el.requestPointerLock?.(); } catch { /* needs a click first */ } });
+      }
+    } catch {
+      try { el.requestPointerLock?.(); } catch { /* ignore */ }
+    }
+  }
+
+  private onPointerLockChange = () => {
+    // Esc while locked: the browser exits the lock (often without delivering
+    // the Esc keydown) — treat that as pause.
+    if (!document.pointerLockElement && (this.phase === "playing" || this.phase === "countdown") && !this.paused) {
+      this.setPaused(true);
+      this.emit({ type: "autoPause" });
+    }
+  };
+
+  private onPointerLockError = () => {
+    /* transient-activation missing etc. — the next click on the field re-locks */
+  };
 
   toggleBallCam() {
     this.ballCam = !this.ballCam;
@@ -446,6 +489,8 @@ export class GameEngine {
     this.canvas.removeEventListener("mousedown", this.onMouseDown);
     window.removeEventListener("mouseup", this.onMouseUp);
     this.canvas.removeEventListener("contextmenu", this.onContextMenu);
+    document.removeEventListener("pointerlockchange", this.onPointerLockChange);
+    document.removeEventListener("pointerlockerror", this.onPointerLockError);
     if (this.arena) {
       this.arena.dispose();
       this.arena = null;
@@ -480,6 +525,7 @@ export class GameEngine {
     this.countdownT = 2.999;
     this.countdownLast = -1;
     this.emit({ type: "phase", phase: "countdown" });
+    this.syncPointerLock();
   }
 
   private createBall() {
@@ -906,6 +952,7 @@ export class GameEngine {
 
   private onMouseDown = (e: MouseEvent) => {
     if (this.phase !== "playing" && this.phase !== "countdown") return;
+    if (!this.paused) this.acquirePointerLock(); // clicking the field re-captures the cursor
     this.mouseButtons.add(e.button);
     const B = loadBindings();
     const code = "Mouse" + e.button;
@@ -1238,6 +1285,10 @@ export class GameEngine {
     this.lastTs = ts;
 
     this.syncLiveSettings();
+    // safety: never keep the cursor captured in menus, end screen or pause
+    if (document.pointerLockElement && (this.paused || this.phase === "over" || this.phase === "attract")) {
+      document.exitPointerLock();
+    }
     if (!this.arena || this.paused) {
       this.renderer.render(this.scene, this.camera);
       return;

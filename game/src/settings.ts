@@ -1,7 +1,7 @@
 import type { CarPresetId } from "./game/physics/constants";
 
 export type Difficulty = "rookie" | "pro" | "allstar";
-export type GameMode = "freeplay" | "1v1" | "2v2";
+export type GameMode = "freeplay" | "1v1" | "2v2" | "sideswipe";
 export type DeadzoneShape = "cross" | "circle";
 
 export interface GameSettings {

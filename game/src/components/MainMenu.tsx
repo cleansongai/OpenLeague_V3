@@ -1,4 +1,4 @@
-import { Crosshair, Swords, Users, Rocket, Settings, CircleQuestionMark, Flame, Timer, Bot, Gauge, Wrench } from "lucide-react";
+import { Crosshair, Swords, Users, Rocket, Settings, CircleQuestionMark, Flame, Timer, Bot, Gauge, Wrench, Smartphone } from "lucide-react";
 import type { GameMode, GameSettings, Difficulty } from "../settings";
 import { CAR_PRESETS } from "../game/physics/constants";
 
@@ -17,6 +17,7 @@ const MODES: { id: GameMode; icon: typeof Swords; title: string; desc: string; t
   { id: "freeplay", icon: Crosshair, title: "FREE PLAY", desc: "Empty net, no clock, no pity. Train your touches, flips and pinches in peace.", tag: "SANDBOX · UNTIMED" },
   { id: "1v1", icon: Swords, title: "1v1 EXHIBITION", desc: "Just you and the house bot across the midline. Purest form of the sport.", tag: "RANKED ATMOSPHERE · NO MMR REQUIRED" },
   { id: "2v2", icon: Users, title: "2v2 EXHIBITION", desc: "You and a wingman against two rivals. Pass, bump, rotate, score.", tag: "CO-OP WITH THE CPU · SOLO QUEUE FRIENDLY" },
+  { id: "sideswipe", icon: Smartphone, title: "SIDESWIPE", desc: "2D side-view car soccer. Touch controls on phones, keys on desktop.", tag: "MOBILE-FIRST · 2D · TOUCH READY" },
 ];
 
 const DIFFICULTIES: { id: Difficulty; name: string; desc: string }[] = [
@@ -26,7 +27,7 @@ const DIFFICULTIES: { id: Difficulty; name: string; desc: string }[] = [
 ];
 
 export default function MainMenu({ mode, onSelectMode, settings, onUpdateSettings, onLaunch, onOpenHelp, onOpenGarage, onOpenSettings }: MainMenuProps) {
-  const isMatch = mode !== "freeplay";
+  const isMatch = mode === "1v1" || mode === "2v2";
   return (
     <div className="pointer-events-auto absolute inset-0 z-20 flex flex-col justify-between">
       {/* top strip */}
@@ -73,7 +74,7 @@ export default function MainMenu({ mode, onSelectMode, settings, onUpdateSetting
         </div>
 
         {/* mode cards */}
-        <div className="animate-menu-slide grid grid-cols-1 sm:grid-cols-3 gap-2.5 md:gap-3 max-w-3xl" style={{ animationDelay: "0.16s" }}>
+        <div className="animate-menu-slide grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 md:gap-3 max-w-5xl" style={{ animationDelay: "0.16s" }}>
           {MODES.map(({ id, icon: Icon, title, desc, tag }) => {
             const active = mode === id;
             return (
@@ -176,7 +177,7 @@ export default function MainMenu({ mode, onSelectMode, settings, onUpdateSetting
             <Rocket size={30} strokeWidth={2.3} className="text-[#241300] -rotate-45" fill="#241300" />
             <span className="text-left">
               <span className="block font-display font-black text-[#241300] text-lg md:text-2xl leading-none tracking-wide">
-                {mode === "freeplay" ? "ENTER FREE PLAY" : "LAUNCH MATCH"}
+                {mode === "freeplay" ? "ENTER FREE PLAY" : mode === "sideswipe" ? "ENTER SIDESWIPE" : "LAUNCH MATCH"}
               </span>
               <span className="block font-tech text-[8.5px] md:text-[9.5px] tracking-[0.3em] text-[#5b3a05] mt-1.5">
                 PRESS <span className="border border-[#241300]/40 rounded px-1">ENTER</span> TO REVV UP

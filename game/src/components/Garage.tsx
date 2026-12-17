@@ -4,11 +4,12 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { X, Wrench, Rocket, Palette } from "lucide-react";
+import { X, Wrench, Rocket, Palette, FlaskConical } from "lucide-react";
 import type { GameSettings } from "../settings";
 import { CAR_PRESETS, presetIndex, type CarPresetId } from "../game/physics/constants";
-import { buildCarVisual, type CarVisualParts } from "../game/carVisual";
+import { buildCarVisual, prefetchCustomModels, type CarVisualParts } from "../game/carVisual";
 import type { PresetInfo } from "../game/physics/rocketsim";
+import ModelLab from "./ModelLab";
 
 interface GarageProps {
   settings: GameSettings;
@@ -36,6 +37,14 @@ export default function Garage({ settings, onUpdate, onClose, onTestDrive }: Gar
   const viewRef = useRef<{ scene: THREE.Scene; holder: THREE.Group; renderer: THREE.WebGLRenderer; cam: THREE.PerspectiveCamera } | null>(null);
   const carRef = useRef<CarVisualParts | null>(null);
   const [team, setTeam] = useState<0 | 1>(0);
+  const [labOpen, setLabOpen] = useState(false);
+  const [modelsReady, setModelsReady] = useState(0);
+
+  useEffect(() => {
+    let live = true;
+    prefetchCustomModels().then(() => { if (live) setModelsReady((n) => n + 1); });
+    return () => { live = false; };
+  }, []);
 
   // ---------- three.js preview: set up once ----------
   useEffect(() => {
@@ -134,11 +143,11 @@ export default function Garage({ settings, onUpdate, onClose, onTestDrive }: Gar
     }
     const presets = runtimePresets();
     const preset = presets?.[presetIndex(settings.carPreset)] ?? FALLBACK_PRESET;
-    const car = buildCarVisual(team, preset);
-    car.root.position.y = -0.16; // wheels resting on the turntable
+    const car = buildCarVisual(team, preset, settings.carPreset);
+    car.root.position.y = 0; // wheel bottoms rest exactly on the turntable
     view.holder.add(car.root);
     carRef.current = car;
-  }, [settings.carPreset, team]);
+  }, [settings.carPreset, team, modelsReady]);
 
   const presets = runtimePresets();
   const activePreset = presets?.[presetIndex(settings.carPreset)] ?? FALLBACK_PRESET;
@@ -183,6 +192,12 @@ export default function Garage({ settings, onUpdate, onClose, onTestDrive }: Gar
                 </button>
               ))}
             </div>
+            <button
+              onClick={() => setLabOpen(true)}
+              className="ol-cut-sm flex items-center gap-2 px-3 py-1.5 bg-white/5 border border-white/10 text-white/55 hover:text-white hover:border-cyan-300/40 font-tech text-[9px] tracking-[0.2em] transition-all self-start"
+            >
+              <FlaskConical size={11} className="text-cyan-300" /> MODEL LAB · IMPORT YOUR OWN CAR
+            </button>
           </div>
 
           {/* chassis list */}
@@ -228,6 +243,8 @@ export default function Garage({ settings, onUpdate, onClose, onTestDrive }: Gar
             <Rocket size={14} className="-rotate-45" /> TEST DRIVE
           </button>
         </div>
+
+        {labOpen && <ModelLab presetId={settings.carPreset} preset={activePreset} onClose={() => setLabOpen(false)} />}
       </div>
     </div>
   );

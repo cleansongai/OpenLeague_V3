@@ -9,10 +9,10 @@ import * as THREE from "three";
 import { AudioSys } from "./audio";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { loadBindings, isDown } from "./bindings";
-import { buildCarVisual, type WheelVisual } from "./carVisual";
+import { buildCarVisual, prefetchCustomModels, type WheelVisual } from "./carVisual";
 import { BALL, buildArena, buildCollisionShell, ballTexture, glowSprite } from "./world";
 import {
-  ARENA_UU, BALL_UU, CAR_UU, TICK, TICK_RATE, UU, presetIndex,
+  ARENA_UU, BALL_UU, CAR_PRESETS, CAR_UU, TICK, TICK_RATE, UU, presetIndex,
 } from "./physics/constants";
 import {
   loadRocketSim,
@@ -316,6 +316,7 @@ export class GameEngine {
 
   private async bootPhysics() {
     this.setupEnvironment();
+    void prefetchCustomModels();
     const rt = await loadRocketSim();
     if (this.disposed) return;
     this.rt = rt;
@@ -768,7 +769,7 @@ export class GameEngine {
 
     for (const d of defs) {
       const id = this.arena.addCar(d.team, d.preset, s.dodgeDeadzone);
-      const built = this.buildCarVisual(d.team, this.rt.presets[d.preset]);
+      const built = this.buildCarVisual(d.team, this.rt.presets[d.preset], CAR_PRESETS[d.preset].id);
       this.cars.set(id, {
         id, team: d.team, slot: d.slot, isPlayer: d.isPlayer, name: d.name, preset: d.preset,
         ...built,
@@ -1216,7 +1217,7 @@ export class GameEngine {
         this.scene.remove(pv.root);
         this.cars.delete(pv.id);
         const newId = this.arena.addCar(0, wantPreset, s.dodgeDeadzone);
-        const built = this.buildCarVisual(0, this.rt.presets[wantPreset]);
+        const built = this.buildCarVisual(0, this.rt.presets[wantPreset], CAR_PRESETS[wantPreset].id);
         this.cars.set(newId, { ...pv, id: newId, preset: wantPreset, ...built });
         if (prev) {
           this.arena.setCarStateFull(newId, {

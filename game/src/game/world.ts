@@ -133,26 +133,52 @@ function floorTexture(): THREE.CanvasTexture {
 }
 
 export function ballTexture(): THREE.CanvasTexture {
-  const { c, g } = makeCanvas(256, 256);
-  g.fillStyle = "#eef1f6"; g.fillRect(0, 0, 256, 256);
-  const patch = "#23262e";
-  const spots: [number, number, number][] = [
-    [128, 34, 26], [36, 96, 22], [220, 96, 22], [76, 178, 24], [180, 178, 24], [128, 128, 30],
-    [128, 222, 24],
-  ];
-  const hex = (x: number, y: number, r: number) => {
-    g.beginPath();
-    for (let i = 0; i < 6; i++) {
-      const a = (Math.PI / 3) * i + Math.PI / 6;
-      const px = x + Math.cos(a) * r, py = y + Math.sin(a) * r;
-      i === 0 ? g.moveTo(px, py) : g.lineTo(px, py);
+  const S = 512;
+  const { c, g } = makeCanvas(S, S);
+  // pearl-white base with a soft vertical shading gradient
+  const bg = g.createLinearGradient(0, 0, 0, S);
+  bg.addColorStop(0, "#f2f5fa");
+  bg.addColorStop(0.5, "#e2e8f1");
+  bg.addColorStop(1, "#f2f5fa");
+  g.fillStyle = bg;
+  g.fillRect(0, 0, S, S);
+
+  // hex-panel grid (alternating dark/steel hexes with seam lines)
+  const R = 26;
+  const dx = Math.sqrt(3) * R;
+  const dy = 1.5 * R;
+  g.lineWidth = 2.5;
+  for (let row = -1; row * dy < S + R; row++) {
+    for (let col = -1; col * dx < S + dx; col++) {
+      const cx = col * dx + (row % 2 ? dx / 2 : 0);
+      const cy = row * dy;
+      g.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (Math.PI / 3) * i + Math.PI / 6;
+        const px = cx + Math.cos(a) * (R - 3);
+        const py = cy + Math.sin(a) * (R - 3);
+        i === 0 ? g.moveTo(px, py) : g.lineTo(px, py);
+      }
+      g.closePath();
+      const k = ((row % 3) + 3 + (col % 3)) % 3;
+      if (k === 0) { g.fillStyle = "rgba(15,23,42,0.88)"; g.fill(); }
+      else if (k === 1) { g.fillStyle = "rgba(71,85,105,0.4)"; g.fill(); }
+      g.strokeStyle = "rgba(30,41,59,0.4)";
+      g.stroke();
     }
-    g.closePath();
-  };
-  for (const [x, y, r] of spots) { g.fillStyle = patch; hex(x, y, r); g.fill(); }
-  // Equator & meridian stripes so ball spin is immediately readable
-  g.fillStyle = "#f97316"; g.fillRect(0, 122, 256, 12);
-  g.fillStyle = "#0ea5e9"; g.fillRect(123, 0, 10, 256);
+  }
+
+  // subtle equator seam + specular sheen band so spin reads at a glance
+  g.fillStyle = "rgba(14,165,233,0.35)";
+  g.fillRect(0, S / 2 - 2, S, 4);
+  const sheen = g.createLinearGradient(0, 0, S, 0);
+  sheen.addColorStop(0, "rgba(255,255,255,0)");
+  sheen.addColorStop(0.45, "rgba(255,255,255,0.5)");
+  sheen.addColorStop(0.55, "rgba(255,255,255,0.5)");
+  sheen.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = sheen;
+  g.fillRect(0, S * 0.28, S, S * 0.06);
+
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;

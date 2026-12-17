@@ -558,8 +558,8 @@ export class GameEngine {
 
   private createBall() {
     const geo = new THREE.SphereGeometry(BALL.R, 28, 20);
-    const mat = new THREE.MeshStandardMaterial({
-      map: ballTexture(), roughness: 0.34, metalness: 0.1,
+    const mat = new THREE.MeshPhysicalMaterial({
+      map: ballTexture(), roughness: 0.3, metalness: 0.12, clearcoat: 1.0, clearcoatRoughness: 0.25,
       emissive: "#ffffff", emissiveIntensity: 0.08,
     });
     this.ballMesh = new THREE.Mesh(geo, mat);
@@ -696,11 +696,16 @@ export class GameEngine {
     const oy = preset.hitboxOffset.z * UU;
     const oz = preset.hitboxOffset.x * UU;
 
-    const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.38, metalness: 0.25 });
-    const paintDark = new THREE.MeshStandardMaterial({ color: new THREE.Color(color).multiplyScalar(0.55), roughness: 0.45, metalness: 0.2 });
-    const glass = new THREE.MeshStandardMaterial({ color: "#0f172a", roughness: 0.2, metalness: 0.6 });
+    // ---- materials: glossy team paint, carbon aero, smoked canopy ----
+    const teamColor = new THREE.Color(color);
+    const teamGlow = new THREE.Color(TEAM_GLOW[team]);
+    const paint = new THREE.MeshPhysicalMaterial({ color: teamColor, roughness: 0.34, metalness: 0.12, clearcoat: 1.0, clearcoatRoughness: 0.18, emissive: teamColor.clone().multiplyScalar(0.22) });
+    const paintDark = new THREE.MeshStandardMaterial({ color: teamColor.clone().multiplyScalar(0.25), roughness: 0.5, metalness: 0.45 });
+    const carbon = new THREE.MeshStandardMaterial({ color: "#0b0f16", roughness: 0.55, metalness: 0.35 });
+    const glass = new THREE.MeshPhysicalMaterial({ color: "#101c30", roughness: 0.12, metalness: 0.05, clearcoat: 1.0 });
     const headMat = new THREE.MeshStandardMaterial({ color: "#f8fafc", emissive: "#e0f2fe", emissiveIntensity: 2.0 });
     const tailMat = new THREE.MeshStandardMaterial({ color: "#450a0a", emissive: "#ef4444", emissiveIntensity: 2.0 });
+    const neonMat = new THREE.MeshBasicMaterial({ color: teamGlow });
 
     const addBox = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number) => {
       const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
@@ -710,28 +715,103 @@ export class GameEngine {
       return m;
     };
 
-    // Main lower chassis spans the exact hitbox width/length so nose/side contacts match visually
-    addBox(wid, hgt * 0.62, len, paint, ox, oy - hgt * 0.19, oz);
-    // Upper cabin block sitting flush at the top of the hitbox
-    addBox(wid * 0.76, hgt * 0.38, len * 0.48, glass, ox, oy + hgt * 0.31, oz - len * 0.08);
-    // Flat rear spoiler (purely visual cue for forward vs backward in mid-air)
-    addBox(wid * 0.88, hgt * 0.12, len * 0.11, paintDark, ox, oy + hgt * 0.46, oz - len * 0.44);
-    // Headlights & taillight bar
-    addBox(wid * 0.2, hgt * 0.16, 0.02, headMat, ox - wid * 0.28, oy - hgt * 0.12, oz + len * 0.505);
-    addBox(wid * 0.2, hgt * 0.16, 0.02, headMat, ox + wid * 0.28, oy - hgt * 0.12, oz + len * 0.505);
-    addBox(wid * 0.65, hgt * 0.14, 0.02, tailMat, ox, oy - hgt * 0.12, oz - len * 0.505);
-    // Bright nose stripe so orientation is instant even during fast tornado spins
-    addBox(wid * 0.16, hgt * 0.04, len * 0.36, headMat, ox, oy + hgt * 0.13, oz + len * 0.3);
+    // ---- main body: sports-car side silhouette extruded across the width ----
+    // Profile points are (z, y) in hitbox fractions, so the envelope matches the
+    // exact hitbox (nose/tail/sides) while the shape stays sleek. +z = nose.
+    const bodyDepth = wid * 0.84;
+    const bevel = wid * 0.05;
+    const bodyShape = new THREE.Shape();
+    const P: [number, number][] = [
+      [0.500, -0.30],  // nose tip
+      [0.480, -0.04],  // nose top
+      [0.330, 0.02],   // hood
+      [0.140, 0.06],   // windshield base (beltline)
+      [0.020, 0.10],   // beltline front
+      [-0.220, 0.10],  // beltline rear
+      [-0.360, 0.06],  // rear deck
+      [-0.460, 0.02],  // trunk lip
+      [-0.500, -0.05], // tail top
+      [-0.500, -0.36], // tail bottom
+      [-0.400, -0.42], // diffuser kick
+      [0.400, -0.42],  // underbody front
+    ];
+    P.forEach(([pz, py], i) => {
+      const sx = oz + pz * len;
+      const sy = oy + py * hgt;
+      if (i === 0) bodyShape.moveTo(sx, sy); else bodyShape.lineTo(sx, sy);
+    });
+    bodyShape.closePath();
+    const bodyGeo = new THREE.ExtrudeGeometry(bodyShape, {
+      depth: bodyDepth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel * 0.7, bevelSegments: 3, steps: 1, curveSegments: 6,
+    });
+    bodyGeo.rotateY(-Math.PI / 2); // profile x -> world z, extrusion -> world x
+    bodyGeo.translate(ox + bodyDepth / 2, 0, 0); // center the extrusion on the hitbox
+    const body = new THREE.Mesh(bodyGeo, paint);
+    body.castShadow = true;
+    root.add(body);
 
-    // Boost nozzles
+    // ---- canopy: smoked glass greenhouse ----
+    const canopyDepth = wid * 0.6;
+    const canopyShape = new THREE.Shape();
+    const CP: [number, number][] = [
+      [0.160, 0.04],
+      [0.020, 0.34],   // windshield top
+      [-0.200, 0.34],  // roof
+      [-0.330, 0.05],  // rear glass base
+      [-0.330, -0.02],
+      [0.160, -0.02],
+    ];
+    CP.forEach(([pz, py], i) => {
+      const sx = oz + pz * len;
+      const sy = oy + py * hgt;
+      if (i === 0) canopyShape.moveTo(sx, sy); else canopyShape.lineTo(sx, sy);
+    });
+    canopyShape.closePath();
+    const canopyGeo = new THREE.ExtrudeGeometry(canopyShape, {
+      depth: canopyDepth, bevelEnabled: true, bevelThickness: bevel * 0.6, bevelSize: bevel * 0.4, bevelSegments: 2, steps: 1,
+    });
+    canopyGeo.rotateY(-Math.PI / 2);
+    canopyGeo.translate(ox + canopyDepth / 2, 0, 0);
+    const canopy = new THREE.Mesh(canopyGeo, glass);
+    canopy.castShadow = true;
+    root.add(canopy);
+
+    // ---- aero: front splitter, rear diffuser, side skirts, wing ----
+    addBox(wid * 0.92, hgt * 0.05, len * 0.14, carbon, ox, oy - hgt * 0.44, oz + len * 0.43);
+    addBox(wid * 0.88, hgt * 0.06, len * 0.10, carbon, ox, oy - hgt * 0.40, oz - len * 0.45);
+    addBox(wid * 0.05, hgt * 0.10, len * 0.5, carbon, ox - wid * 0.43, oy - hgt * 0.34, oz);
+    addBox(wid * 0.05, hgt * 0.10, len * 0.5, carbon, ox + wid * 0.43, oy - hgt * 0.34, oz);
+    addBox(wid * 0.9, hgt * 0.055, len * 0.10, paint, ox, oy + hgt * 0.30, oz - len * 0.44);
+    addBox(wid * 0.05, hgt * 0.16, len * 0.03, carbon, ox - wid * 0.28, oy + hgt * 0.22, oz - len * 0.44);
+    addBox(wid * 0.05, hgt * 0.16, len * 0.03, carbon, ox + wid * 0.28, oy + hgt * 0.22, oz - len * 0.44);
+
+    // ---- lights ----
+    addBox(wid * 0.24, hgt * 0.05, 0.025, headMat, ox - wid * 0.24, oy - hgt * 0.02, oz + len * 0.49);
+    addBox(wid * 0.24, hgt * 0.05, 0.025, headMat, ox + wid * 0.24, oy - hgt * 0.02, oz + len * 0.49);
+    addBox(wid * 0.85, hgt * 0.06, 0.03, tailMat, ox, oy - hgt * 0.06, oz - len * 0.495);
+
+    // ---- roof racing stripe (team glow, reads instantly from the chase cam) ----
+    addBox(wid * 0.3, hgt * 0.02, len * 0.32, neonMat, ox, oy + hgt * 0.35, oz - len * 0.06);
+
+    // ---- neon side trim (team color) ----
+    addBox(wid * 0.015, hgt * 0.018, len * 0.52, neonMat, ox - wid * 0.445, oy - hgt * 0.08, oz + len * 0.02);
+    addBox(wid * 0.015, hgt * 0.018, len * 0.52, neonMat, ox + wid * 0.445, oy - hgt * 0.08, oz + len * 0.02);
+
+    // ---- boost nozzles (two exhausts, emissive cores animate while boosting) ----
     const nozzles: THREE.Mesh[] = [];
-    const nozzleBase = new THREE.MeshStandardMaterial({ color: "#111827", emissive: "#f97316", emissiveIntensity: 0.25 });
     for (const sx of [-0.22, 0.22]) {
-      const n = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.07, 0.09, 10), nozzleBase.clone());
-      n.rotation.x = Math.PI / 2;
-      n.position.set(ox + wid * sx, oy - hgt * 0.22, oz - len * 0.52);
-      root.add(n);
-      nozzles.push(n);
+      const housing = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.098, 0.1, 12, 1, true), carbon);
+      housing.rotation.x = Math.PI / 2;
+      housing.position.set(ox + wid * sx, oy - hgt * 0.20, oz - len * 0.51);
+      root.add(housing);
+      const core = new THREE.Mesh(
+        new THREE.CircleGeometry(0.06, 12),
+        new THREE.MeshStandardMaterial({ color: "#1a0d02", emissive: "#f97316", emissiveIntensity: 0.3 }),
+      );
+      core.position.set(ox + wid * sx, oy - hgt * 0.20, oz - len * 0.515);
+      core.rotation.y = Math.PI;
+      root.add(core);
+      nozzles.push(core);
     }
 
     // Subtle underglow disc
@@ -747,8 +827,9 @@ export class GameEngine {
     root.add(underglow);
 
     // 4 real suspension wheels (FR=0, FL=1, RR=2, RL=3 — RocketSim order)
-    const tireMat = new THREE.MeshStandardMaterial({ color: "#111318", roughness: 0.9 });
-    const hubMat = new THREE.MeshStandardMaterial({ color: "#cbd5e1", roughness: 0.35, metalness: 0.7 });
+    const tireMat = new THREE.MeshStandardMaterial({ color: "#0c0e12", roughness: 0.95, metalness: 0.05 });
+    const rimMat = new THREE.MeshStandardMaterial({ color: "#d8e0ea", roughness: 0.3, metalness: 0.5 });
+    const capMat = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.3, metalness: 0.6, emissive: teamColor.clone().multiplyScalar(0.25) });
     const wheels: WheelVisual[] = [];
     for (let i = 0; i < 4; i++) {
       const front = i < 2;
@@ -762,16 +843,31 @@ export class GameEngine {
       const hub = new THREE.Group();
       const steer = front ? new THREE.Group() : null;
       const spin = new THREE.Group();
-      const tire = new THREE.Mesh(new THREE.CylinderGeometry(rM, rM, rM * 0.85, 16), tireMat);
+      const tire = new THREE.Mesh(new THREE.CylinderGeometry(rM, rM, rM * 0.9, 24), tireMat);
       tire.rotation.z = Math.PI / 2;
       tire.castShadow = true;
-      const rim = new THREE.Mesh(new THREE.CylinderGeometry(rM * 0.52, rM * 0.52, rM * 0.88, 8), hubMat);
+      const rim = new THREE.Mesh(new THREE.CylinderGeometry(rM * 0.56, rM * 0.56, rM * 0.94, 12), rimMat);
       rim.rotation.z = Math.PI / 2;
       spin.add(tire, rim);
+      for (let sp = 0; sp < 5; sp++) {
+        const spoke = new THREE.Mesh(new THREE.BoxGeometry(rM * 0.08, rM * 1.0, rM * 0.1), rimMat);
+        spoke.rotation.x = (sp * Math.PI * 2) / 5;
+        spin.add(spoke);
+      }
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(rM * 0.2, rM * 0.2, rM * 0.96, 10), capMat);
+      cap.rotation.z = Math.PI / 2;
+      spin.add(cap);
       if (steer) { steer.add(spin); hub.add(steer); }
       else hub.add(spin);
       hub.position.set(-conn.y * UU, (conn.z - restLenUU) * UU, conn.x * UU);
       root.add(hub);
+
+      // fender arch hugging the wheel
+      const fender = new THREE.Mesh(new THREE.TorusGeometry(rM * 1.18, wid * 0.045, 6, 12, Math.PI), paintDark);
+      fender.rotation.y = Math.PI / 2;
+      fender.position.copy(hub.position);
+      root.add(fender);
+
       wheels.push({ steer, hub, spin, radiusUU, conn, restLenUU });
     }
 

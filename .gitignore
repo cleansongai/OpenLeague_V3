@@ -1,0 +1,20 @@
+# --- big data: capture recordings stay local (ground truth, not source) ---
+captures/
+*.ndjson
+*.ndjson.gz
+
+# --- dependencies / build junk ---
+game/node_modules/
+__pycache__/
+*.pyc
+*.tsbuildinfo
+
+# --- runtime locks & logs ---
+*.lock
+tuning_log.jsonl
+*.log
+
+# --- OS junk ---
+Thumbs.db
+Desktop.ini
+.DS_Store

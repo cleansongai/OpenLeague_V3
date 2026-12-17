@@ -1,0 +1,1175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OpenLeague Viewer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0f14; font-family: "Segoe UI", system-ui, sans-serif; }
+  #app { position: fixed; inset: 0; }
+  canvas { display: block; }
+
+  /* ---------- HUD ---------- */
+  .hud { position: fixed; z-index: 10; user-select: none; }
+
+  #scoreboard {
+    top: 12px; left: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 18px;
+    background: rgba(10, 14, 20, .78); border: 1px solid #223042; border-radius: 12px;
+    padding: 8px 20px; backdrop-filter: blur(4px);
+  }
+  #scoreboard .team { font-size: 30px; font-weight: 700; min-width: 46px; text-align: center; }
+  .blue { color: #4aa3ff; } .orange { color: #ff9a3c; }
+  #clock { font-size: 22px; font-weight: 600; color: #e8eef5; min-width: 90px; text-align: center; }
+  #phase { position: fixed; top: 70px; left: 50%; transform: translateX(-50%);
+           font-size: 15px; color: #9db4cc; letter-spacing: 2px; text-transform: uppercase; }
+
+  #roster {
+    top: 12px; right: 12px; width: 230px;
+    background: rgba(10, 14, 20, .78); border: 1px solid #223042; border-radius: 12px;
+    padding: 10px 12px; font-size: 12.5px; color: #cfe0f2;
+  }
+  #roster h3 { margin: 0 0 6px; font-size: 11px; letter-spacing: 1.5px; color: #7f95ad; text-transform: uppercase; }
+  .carrow { display: grid; grid-template-columns: 14px 1fr 44px; gap: 6px; align-items: center; padding: 3px 0; }
+  .swatch { width: 12px; height: 12px; border-radius: 3px; }
+  .carmeta { text-align: right; color: #8fa8c0; font-variant-numeric: tabular-nums; }
+  .boostbar { height: 5px; background: #1c2733; border-radius: 3px; overflow: hidden; margin-top: 2px; }
+  .boostfill { height: 100%; background: #ffc84a; width: 0%; }
+
+  #status {
+    top: 12px; left: 12px; font-size: 12.5px;
+    background: rgba(10, 14, 20, .78); border: 1px solid #223042; border-radius: 10px;
+    padding: 8px 12px; color: #9db4cc;
+  }
+  #status .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 7px; background: #e2574c; }
+  #status.ok .dot { background: #3ddc84; }
+
+  #help {
+    bottom: 12px; left: 50%; transform: translateX(-50%);
+    font-size: 12px; color: #6f849b; background: rgba(10, 14, 20, .6);
+    border-radius: 8px; padding: 5px 12px;
+  }
+  #msg {
+    position: fixed; top: 38%; left: 50%; transform: translate(-50%, -50%);
+    font-size: 17px; color: #9db4cc; text-align: center; line-height: 1.7; z-index: 20;
+  }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<div id="status" class="hud"><span class="dot"></span><span id="statusText">Starting…</span></div>
+
+<div id="scoreboard" class="hud hidden">
+  <span class="team blue" id="scoreBlue">0</span>
+  <span id="clock">--:--</span>
+  <span class="team orange" id="scoreOrange">0</span>
+</div>
+<div id="phase" class="hud hidden"></div>
+
+<div id="roster" class="hud hidden">
+  <h3>Players</h3>
+  <div id="rosterList"></div>
+</div>
+
+<div id="msg">Waiting for the OpenLeague bridge…</div>
+<div id="help">Drag: orbit · Scroll: zoom · F: follow ball · V: velocity arrows · R: reset camera<br>
+Sandbox: W/S drive · A/D steer · Space jump · Shift boost · H drift · Q/E air roll · C: camera (free/car/ball) · G: toggle ghost</div>
+
+<div id="camind" class="hidden">CAM: car</div>
+
+<div id="phybar" class="hud hidden">
+  <div id="phytext">PHY Δ ball -- uu | car -- uu</div>
+  <canvas id="phycanvas" width="230" height="54"></canvas>
+</div>
+
+<div id="learnpanel" class="hud">
+  <div id="learntitle">🧠 Self-improvement</div>
+  <div id="learnstatus">checking…</div>
+  <div id="learnlast">—</div>
+  <canvas id="learncanvas" width="230" height="40"></canvas>
+</div>
+
+<div id="graphpanel" class="hud hidden">
+  <div class="gtitle">Ball position (uu) — solid = real RL, faint = our physics <span id="gBallPerr"></span></div>
+  <canvas id="gBallP" width="300" height="80"></canvas>
+  <div class="gtitle">Ball velocity (uu/s) <span id="gBallVerr"></span></div>
+  <canvas id="gBallV" width="300" height="80"></canvas>
+  <div class="gtitle">Car position (uu) <span id="gCarPerr"></span></div>
+  <canvas id="gCarP" width="300" height="80"></canvas>
+  <div class="gtitle">Car velocity (uu/s) <span id="gCarVerr"></span></div>
+  <canvas id="gCarV" width="300" height="80"></canvas>
+  <div class="glegend"><span style="color:#ff6b6b">■ X</span> <span style="color:#6bff8c">■ Y</span> <span style="color:#6bb6ff">■ Z</span> — last 30 s, ~8 Hz</div>
+</div>
+
+<div id="controls" class="hud">
+  <button id="btnPlay">▶ Play sandbox</button>
+  <button id="btnGhost">👻 Ghost overlay</button>
+  <button id="btnGraphs">📈 Graphs</button>
+</div>
+<style>
+  #controls { top: 90px; left: 12px; display: flex; gap: 6px; }
+  #controls button {
+    background: #16222f; color: #cfe0f2; border: 1px solid #2c4258;
+    border-radius: 8px; padding: 6px 10px; font-size: 12.5px; cursor: pointer;
+  }
+  #controls button:hover { background: #1e2f40; }
+  #controls button.on { border-color: #3ddc84; color: #3ddc84; }
+  #phybar { bottom: 12px; left: 12px; background: rgba(10, 14, 20, .82);
+            border: 1px solid #223042; border-radius: 10px; padding: 8px 10px 4px; }
+  #phytext { font-family: Consolas, monospace; font-size: 12px; color: #cfe0f2; margin-bottom: 3px; }
+  #phycanvas { display: block; }
+  #learnpanel { top: 130px; left: 12px; background: rgba(10, 14, 20, .82);
+                border: 1px solid #223042; border-radius: 10px; padding: 8px 10px 4px; }
+  #learntitle { font-size: 12px; color: #9db4cc; margin-bottom: 3px; }
+  #learnstatus { font-family: Consolas, monospace; font-size: 12px; color: #3ddc84; }
+  #learnlast { font-family: Consolas, monospace; font-size: 11px; color: #8fa8c0;
+               margin: 3px 0; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #learncanvas { display: block; }
+  #graphpanel { bottom: 90px; right: 12px; background: rgba(10, 14, 20, .85);
+                border: 1px solid #223042; border-radius: 10px; padding: 8px 10px;
+                max-height: 88vh; overflow-y: auto; }
+  #graphpanel .gtitle { font-size: 11px; color: #9db4cc; margin: 4px 0 2px;
+                        font-family: Consolas, monospace; }
+  #graphpanel canvas { display: block; background: #0d141c; border-radius: 4px; }
+  #graphpanel .glegend { font-size: 10.5px; color: #8fa8c0; margin-top: 4px; }
+  .btnrow2 { display: flex; gap: 6px; }
+  #camind { position: fixed; top: 40px; left: 50%; transform: translateX(-50%);
+            font-size: 12px; color: #8fa8c0; z-index: 10; user-select: none; }
+</style>
+
+<script type="importmap">
+{ "imports": { "three": "./lib/three.module.js", "three/addons/": "./lib/" } }
+</script>
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/OrbitControls.js";
+import { stepBall } from "../physics/ball.js";
+import { stepCar, angVelFromRecorded, qRotate, qFromEuler } from "../physics/car.js";
+import { applyCarBallTouch } from "../physics/ballcar.js";
+
+/* physics constants (fetched once — sandbox/ghost wait for it) */
+let PHYS_CONST = null;
+fetch("../physics/constants.json").then((r) => r.json()).then((c) => {
+  PHYS_CONST = c;
+  document.getElementById("btnPlay").disabled = false;
+  document.getElementById("btnPlay").textContent = "▶ Play sandbox";
+});
+
+/* ======================================================================
+   Coordinate conversion (RL "uu" -> scene units, 1 scene unit = 1 uu/100)
+   RL: x = field length (goals at ±5120), y = width, z = up
+   Scene: x = RL x, y = RL z, z = -RL y     (pure rotation, no mirroring)
+====================================================================== */
+const UU = 1 / 100;
+const toScene = (p) => new THREE.Vector3(p[0] * UU, p[2] * UU, -p[1] * UU);
+
+/* Standard soccar arena (uu) — replaced by real FieldInfo when available
+   RLBot v5: field length runs along RL **y** (goals at y=±5120), width along x */
+const ARENA = {
+  halfWidthX: 4096,   // RL x half-extent  -> scene x
+  halfLengthY: 5120,  // RL y half-extent  -> scene -z
+  ceiling: 2044,
+  goalDepth: 880,
+  goalWidth: 1920,    // as reported by the game's FieldInfo
+  goalHeight: 752,
+};
+
+/* ------------------------- scene basics ------------------------- */
+const app = document.getElementById("app");
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+app.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0f14);
+scene.fog = new THREE.Fog(0x0b0f14, 160, 320);
+
+const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.5, 800);
+camera.position.set(0, 34, 62);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.maxPolarAngle = Math.PI * 0.495;
+controls.minDistance = 6;
+controls.maxDistance = 180;
+
+scene.add(new THREE.HemisphereLight(0xbfd8ff, 0x1a2430, 1.15));
+const sun = new THREE.DirectionalLight(0xffffff, 1.0);
+sun.position.set(30, 60, 20);
+scene.add(sun);
+
+/* ------------------------- arena ------------------------- */
+const arenaGroup = new THREE.Group();
+scene.add(arenaGroup);
+
+function buildArena() {
+  const WX = ARENA.halfWidthX * UU;   // scene x half-extent
+  const LY = ARENA.halfLengthY * UU;  // scene z half-extent
+  const C = ARENA.ceiling * UU;
+
+  const floor = new THREE.Mesh(
+    new THREE.PlaneGeometry(2 * WX, 2 * LY),  // width across x, length along z
+    new THREE.MeshStandardMaterial({ color: 0x11442a, roughness: 0.95 })
+  );
+  floor.rotation.x = -Math.PI / 2;
+  arenaGroup.add(floor);
+
+  const lineMat = new THREE.LineBasicMaterial({ color: 0x7fdca0, transparent: true, opacity: 0.7 });
+  const mkLine = (pts) => {
+    const g = new THREE.BufferGeometry().setFromPoints(pts.map((p) => new THREE.Vector3(...p)));
+    arenaGroup.add(new THREE.Line(g, lineMat));
+  };
+  const y = 0.02;
+  // outline + midline (midline crosses the field width at scene z = 0)
+  mkLine([[-WX, y, -LY], [WX, y, -LY], [WX, y, LY], [-WX, y, LY], [-WX, y, -LY]]);
+  mkLine([[-WX, y, 0], [WX, y, 0]]);
+  // center circle
+  const circle = [];
+  for (let i = 0; i <= 64; i++) {
+    const a = (i / 64) * Math.PI * 2;
+    circle.push([Math.cos(a) * 9.375, y, Math.sin(a) * 9.375]);
+  }
+  mkLine(circle);
+
+  // translucent walls
+  const wallMat = new THREE.MeshBasicMaterial({
+    color: 0x3a5a7a, transparent: true, opacity: 0.08, side: THREE.DoubleSide, depthWrite: false,
+  });
+  const mkWall = (w, h, x, z, ry) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), wallMat);
+    m.position.set(x, h / 2, z); m.rotation.y = ry;
+    arenaGroup.add(m);
+  };
+  // side walls (at scene x = ±WX, spanning the field length along z)
+  mkWall(2 * LY, C, -WX, 0, Math.PI / 2);
+  mkWall(2 * LY, C, WX, 0, -Math.PI / 2);
+  // back walls (at scene z = ±LY, spanning the field width along x)
+  mkWall(2 * WX, C, 0, -LY, 0);
+  mkWall(2 * WX, C, 0, LY, 0);
+
+  // ceiling hint (very faint)
+  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(2 * WX, 2 * LY), wallMat);
+  ceil.position.y = C; ceil.rotation.x = Math.PI / 2;
+  arenaGroup.add(ceil);
+}
+buildArena();
+
+/* goals — rebuilt when real FieldInfo arrives */
+const goalGroup = new THREE.Group();
+scene.add(goalGroup);
+
+function buildGoals(goals) {
+  goalGroup.clear();
+
+  // fallback: standard goals on the RL y axis (scene z), blue at -y
+  const list = (goals && goals.length) ? goals : [
+    { team: 0, x: 0, y: -ARENA.halfLengthY, z: 312, dx: 0, dy: 1, dz: 0, w: ARENA.goalWidth, h: ARENA.goalHeight },
+    { team: 1, x: 0, y: ARENA.halfLengthY, z: 312, dx: 0, dy: -1, dz: 0, w: ARENA.goalWidth, h: ARENA.goalHeight },
+  ];
+
+  for (const g of list) {
+    const mat = new THREE.LineBasicMaterial({ color: g.team === 0 ? 0x4aa3ff : 0xff9a3c });
+
+    // goal mouth centre in scene coords; dir points from the goal INTO the field
+    const pos = toScene([g.x, g.y, g.z]);
+    pos.y = 0; // build from the ground up
+    const dir = new THREE.Vector3(g.dx, g.dz, -g.dy).normalize(); // rl -> scene
+    const side = new THREE.Vector3()
+      .crossVectors(new THREE.Vector3(0, 1, 0), dir).normalize()
+      .multiplyScalar((g.w / 2) * UU);
+    const h = g.h * UU;
+    const depth = ARENA.goalDepth * UU;
+    const back = dir.clone().multiplyScalar(depth);
+
+    const corners = []; // [mouthBL, mouthBR, mouthTL, mouthTR, backBL, backBR, backTL, backTR]
+    for (const d of [new THREE.Vector3(), back]) {
+      corners.push(
+        pos.clone().sub(side).add(d).setY(0),      // BL (bottom left)
+        pos.clone().add(side).add(d).setY(0),      // BR
+        pos.clone().sub(side).add(d).setY(h),      // TL
+        pos.clone().add(side).add(d).setY(h)       // TR
+      );
+    }
+    const [mBL, mBR, mTL, mTR, bBL, bBR, bTL, bTR] = corners;
+    const segs = [
+      mBL, mBR, mBR, mTR, mTR, mTL, mTL, mBL,        // mouth rectangle
+      bBL, bBR, bBR, bTR, bTR, bTL, bTL, bBL,        // back rectangle
+      mBL, bBL, mBR, bBR, mTL, bTL, mTR, bTR,        // connectors
+    ];
+    const line = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(segs), mat);
+    goalGroup.add(line);
+  }
+}
+buildGoals(null);
+
+/* boost pads */
+const padGroup = new THREE.Group();
+scene.add(padGroup);
+
+function buildPads(pads) {
+  padGroup.clear();
+  for (const pad of pads) {
+    const big = pad.big;
+    const geo = big
+      ? new THREE.CylinderGeometry(0.30, 0.38, 0.5, 20)
+      : new THREE.CylinderGeometry(0.12, 0.16, 0.14, 14);
+    const mat = new THREE.MeshStandardMaterial({
+      color: big ? 0xffc84a : 0xd8a028, emissive: 0x302200, roughness: 0.5,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    const pos = toScene([pad.x, pad.y, pad.z]);
+    mesh.position.copy(pos).setY(pos.y + (big ? 0.25 : 0.07));
+    mesh.userData.padIndex = pad.i;
+    mesh.userData.isBig = big;
+    padGroup.add(mesh);
+  }
+}
+
+/* ball */
+const ball = new THREE.Mesh(
+  new THREE.SphereGeometry(0.9275, 40, 24),
+  new THREE.MeshStandardMaterial({ color: 0xf2f5f8, roughness: 0.35, metalness: 0.05 })
+);
+ball.visible = false;
+scene.add(ball);
+
+/* cars */
+const carGroup = new THREE.Group();
+scene.add(carGroup);
+const carMeshes = new Map(); // player_id -> {group, pos, row, arrow}
+
+/* velocity arrows (toggle with V) — reused later as the Phase 2 physics overlay */
+const arrowGroup = new THREE.Group();
+scene.add(arrowGroup);
+let showArrows = false;
+const CAR_ARROW_LEN = 4;   // scene units per 1000 uu/s
+const BALL_ARROW_LEN = 4;
+
+const TEAM_COLORS = { 0: 0x4aa3ff, 1: 0xff9a3c };
+
+function makeCar(team) {
+  const group = new THREE.Group();
+  const body = new THREE.Mesh(
+    new THREE.BoxGeometry(1.18, 0.30, 0.84),           // length (x), height (y), width (z)
+    new THREE.MeshStandardMaterial({ color: TEAM_COLORS[team] ?? 0xaaaaaa, roughness: 0.45 })
+  );
+  body.position.y = 0.19;
+  const cabin = new THREE.Mesh(
+    new THREE.BoxGeometry(0.55, 0.22, 0.62),
+    new THREE.MeshStandardMaterial({ color: 0x14202c, roughness: 0.3 })
+  );
+  cabin.position.set(-0.05, 0.42, 0);
+  group.add(body, cabin);
+  group.visible = false;
+  carGroup.add(group);
+  return group;
+}
+
+const UP = new THREE.Vector3(0, 1, 0);
+function updateArrow(arrow, pos, vel, scaleLen) {
+  if (!showArrows || !vel || (vel[0] === 0 && vel[1] === 0 && vel[2] === 0)) {
+    arrow.visible = false;
+    return;
+  }
+  const speed = Math.hypot(vel[0], vel[1], vel[2]);
+  const dir = new THREE.Vector3(vel[0], vel[2], -vel[1]).normalize(); // scene coords
+  arrow.position.copy(pos);
+  arrow.setDirection(dir);
+  arrow.setLength(Math.min(speed / 1000 * scaleLen, 30), 0.5, 0.3);
+  arrow.visible = true;
+}
+
+/* orientation: RL rotator (yaw,pitch,roll) -> scene quaternion
+   P maps RL basis -> scene basis: rl_x->x, rl_y->-z, rl_z->y (pure rotation, det=1)
+   scene_R = P · R_rl · P⁻¹                                                              */
+const PERM = new THREE.Matrix4().set(
+  1, 0, 0, 0,
+  0, 0, 1, 0,
+  0, -1, 0, 0,
+  0, 0, 0, 1
+);
+const PERM_INV = new THREE.Matrix4().copy(PERM).invert();
+const rlEuler = new THREE.Euler();
+const rlMatrix = new THREE.Matrix4();
+const sceneMatrix = new THREE.Matrix4();
+
+function applyRotation(group, rot) {
+  const [yaw, pitch, roll] = rot;
+  rlEuler.set(roll, pitch, yaw, "ZYX");        // R = Rz(yaw)·Ry(pitch)·Rx(roll) in RL coords
+  rlMatrix.makeRotationFromEuler(rlEuler);
+  sceneMatrix.copy(rlMatrix).premultiply(PERM).multiply(PERM_INV);
+  group.quaternion.setFromRotationMatrix(sceneMatrix);
+}
+
+/* ------------------------- networking ------------------------- */
+const statusEl = document.getElementById("status");
+const statusText = document.getElementById("statusText");
+const msgEl = document.getElementById("msg");
+const sb = document.getElementById("scoreboard");
+const phaseEl = document.getElementById("phase");
+const rosterEl = document.getElementById("roster");
+const rosterList = document.getElementById("rosterList");
+const clockEl = document.getElementById("clock");
+const scoreBlue = document.getElementById("scoreBlue");
+const scoreOrange = document.getElementById("scoreOrange");
+
+let gotField = false;
+
+function setStatus(ok, text) {
+  statusEl.classList.toggle("ok", ok);
+  statusText.textContent = text;
+}
+
+function connect() {
+  const ws = new WebSocket(`ws://${location.hostname}:8124`);
+  ws.onopen = () => setStatus(true, "Bridge connected");
+  ws.onmessage = (ev) => handleMessage(JSON.parse(ev.data));
+  ws.onclose = () => {
+    setStatus(false, "Bridge offline — start it with Start Viewer.bat");
+    setTimeout(connect, 2000);
+  };
+  ws.onerror = () => ws.close();
+}
+connect();
+
+function handleMessage(m) {
+  if (m.type === "status") {
+    setStatus(m.rlbot, m.rlbot ? "Bridge connected" : "Waiting for RLBotServer (open RLBot GUI)…");
+  } else if (m.type === "field") {
+    buildPads(m.pads);
+    buildGoals(m.goals);
+    gotField = true;
+    msgEl.classList.add("hidden");
+    sb.classList.remove("hidden");
+    rosterEl.classList.remove("hidden");
+  } else if (m.type === "state") {
+    lastLivePrevCars = lastLive ? lastLive.cars.map((c) => [...c.p]) : [];
+    lastLive = m;
+    btnGhost.disabled = false;
+    if (ghost.active) stepGhost();
+    update(m);
+  }
+}
+
+/* ------------------------- state update ------------------------- */
+const ballTarget = new THREE.Vector3();
+let followBall = false;
+let ballArrow = null;
+let lastStateAt = 0;
+let stateCountWindow = 0;
+let rateTimer = 0;
+
+function update(s) {
+  msgEl.classList.add("hidden");
+  sb.classList.remove("hidden");
+  rosterEl.classList.remove("hidden");
+  phaseEl.classList.remove("hidden");
+  lastStateAt = performance.now();
+  stateCountWindow++;
+
+  // clock
+  if (s.overtime) clockEl.textContent = "OT +";
+  else if (s.unlimited_time) clockEl.textContent = "∞";
+  else if (s.time_left >= 0) {
+    const mm = Math.floor(s.time_left / 60), ss = Math.floor(s.time_left % 60);
+    clockEl.textContent = `${mm}:${String(ss).padStart(2, "0")}`;
+  } else clockEl.textContent = "--:--";
+  phaseEl.textContent = s.phase.replace(/([a-z])([A-Z])/g, "$1 $2");
+
+  // team scores
+  for (const t of s.teams) {
+    if (t.team === 0) scoreBlue.textContent = t.score;
+    if (t.team === 1) scoreOrange.textContent = t.score;
+  }
+
+  // ball
+  if (s.ball) {
+    ball.visible = true;
+    ballTarget.copy(toScene(s.ball.p));
+    // geometry radius is 0.9275 scene units (= 92.75 uu); s.ball.r is in uu
+    ball.scale.setScalar(s.ball.r / 92.75 || 1);
+    ball.position.copy(ballTarget);
+    if (!ballArrow) {
+      ballArrow = new THREE.ArrowHelper(
+        new THREE.Vector3(1, 0, 0), new THREE.Vector3(), 2, 0xffffff, 0.5, 0.3
+      );
+      ballArrow.visible = false;
+      arrowGroup.add(ballArrow);
+    }
+    updateArrow(ballArrow, ball.position, s.ball.v, BALL_ARROW_LEN);
+  } else {
+    ball.visible = false;
+    if (ballArrow) ballArrow.visible = false;
+  }
+
+  // cars
+  const seen = new Set();
+  for (const car of s.cars) {
+    seen.add(car.player_id);
+    let entry = carMeshes.get(car.player_id);
+    if (!entry) {
+      const group = makeCar(car.team);
+      const arrow = new THREE.ArrowHelper(
+        new THREE.Vector3(1, 0, 0), new THREE.Vector3(), 2, 0xffffff, 0.5, 0.3
+      );
+      arrow.visible = false;
+      arrowGroup.add(arrow);
+      entry = {
+        group,
+        pos: new THREE.Vector3(),
+        row: null,
+        arrow,
+      };
+      carMeshes.set(car.player_id, entry);
+    }
+    const g = entry.group;
+    g.visible = true;
+    entry.pos.copy(toScene(car.p));
+    applyRotation(g, car.rot);
+    // apply immediately in the message handler, not only in the render loop:
+    // browsers throttle the render loop in background tabs, so transforms must
+    // not depend on it to stay current.
+    g.position.copy(entry.pos);
+    if (car.demolished) g.scale.setScalar(0.05); else g.scale.setScalar(1);
+    updateArrow(entry.arrow, entry.pos, car.v, CAR_ARROW_LEN);
+
+    // roster row (created once per player, updated in place afterwards)
+    if (!entry.row) {
+      const color = car.team === 0 ? "#4aa3ff" : car.team === 1 ? "#ff9a3c" : "#999";
+      const row = document.createElement("div");
+      row.className = "carrow";
+      row.innerHTML = `
+        <span class="swatch" style="background:${color}"></span>
+        <span><div class="carname"></div><div class="boostbar"><div class="boostfill"></div></div></span>
+        <span class="carmeta"><span class="boost"></span><br><span class="speed"></span></span>`;
+      entry.row = {
+        name: row.querySelector(".carname"),
+        boost: row.querySelector(".carmeta .boost"),
+        speed: row.querySelector(".carmeta .speed"),
+        fill: row.querySelector(".boostfill"),
+      };
+      rosterList.appendChild(row);
+    }
+    entry.row.name.textContent = car.name;
+    entry.row.boost.textContent = `${car.boost.toFixed(0)} ⚡`;
+    const speed = Math.hypot(car.v[0], car.v[1], car.v[2]) / 10; // uu/s -> readable "km/h"
+    entry.row.speed.textContent = `${speed.toFixed(0)} km/h`;
+    entry.row.fill.style.width = `${car.boost}%`;
+  }
+  for (const [id, entry] of carMeshes) {
+    if (!seen.has(id)) {
+      entry.group.visible = false;
+      entry.arrow.visible = false;
+    }
+  }
+
+  // boost pads (may be omitted by the bridge's delta encoding)
+  for (const pad of (s.pads || [])) {
+    const mesh = padGroup.children[pad.i];
+    if (!mesh) continue;
+    const mat = mesh.material;
+    if (pad.a) {
+      mat.color.setHex(mesh.userData.isBig ? 0xffd75e : 0xffc84a);
+      mat.emissive.setHex(0x8a6a00);
+    } else {
+      mat.color.setHex(0x4a4238);
+      mat.emissive.setHex(0x050400);
+    }
+  }
+
+  if (!gotField) { /* arena fallback already built */ }
+}
+
+/* ======================================================================
+   SANDBOX MODE — drive a car with the keyboard, fully in OUR physics
+====================================================================== */
+const sandbox = { active: false, car: null, ball: null, pair: { inTouch: false }, acc: 0 };
+
+const sandboxCarMesh = new THREE.Group();
+{
+  const body = new THREE.Mesh(
+    new THREE.BoxGeometry(1.18, 0.30, 0.84),
+    new THREE.MeshStandardMaterial({ color: 0xffd75e, roughness: 0.4 })
+  );
+  body.position.y = 0.19;
+  const cabin = new THREE.Mesh(
+    new THREE.BoxGeometry(0.55, 0.22, 0.62),
+    new THREE.MeshStandardMaterial({ color: 0x2c2413, roughness: 0.3 })
+  );
+  cabin.position.set(-0.05, 0.42, 0);
+  sandboxCarMesh.add(body, cabin);
+}
+sandboxCarMesh.visible = false;
+scene.add(sandboxCarMesh);
+
+const sandboxBallMesh = new THREE.Mesh(
+  new THREE.SphereGeometry(0.9125, 32, 20),
+  new THREE.MeshStandardMaterial({ color: 0xffe9a8, transparent: true, opacity: 0.85, roughness: 0.4 })
+);
+sandboxBallMesh.visible = false;
+scene.add(sandboxBallMesh);
+
+function resetSandbox() {
+  sandbox.car = {
+    pos: [0, -3000, 17.01], vel: [0, 0, 0], rot: [Math.PI / 2, 0, 0],
+    angVel: [0, 0, 0], boost: 100, airTime: 0, dodged: false, jumpHold: 0,
+    flipTimer: 0, dirMemory: [], prevJump: 0,
+  };
+  sandbox.ball = { pos: [0, 0, 93.2], vel: [0, 0, 0], angVel: [0, 0, 0] };
+  sandbox.pair = { inTouch: false };
+  sandbox.acc = 0;
+  sandboxCarMesh.visible = true;
+  sandboxBallMesh.visible = true;
+}
+
+const keys = new Set();
+
+function sandboxInput() {
+  const down = (c) => (keys.has(c) ? 1 : 0);
+  const air = sandbox.car.pos[2] > 19;
+  // NOTE: RLBot v5 steer sign is inverted relative to player intent:
+  // data-fitted yaw_sign=+1 means s=+1 turns the car LEFT on screen,
+  // so the D key (turn right) must send s = -1.
+  return {
+    t: down("KeyW") - down("KeyS"),
+    s: down("KeyA") - down("KeyD"),
+    j: down("Space"),
+    b: down("ShiftLeft") || down("ShiftRight"),
+    h: down("KeyH"),
+    p: down("KeyW") - down("KeyS"),
+    y: down("KeyA") - down("KeyD"),
+    r: down("KeyQ") - down("KeyE"),
+  };
+}
+
+const SANDBOX_DT = 1 / 120;
+
+function stepSandbox() {
+  const input = sandboxInput();
+  // arcade boost refill when not boosting
+  if (!input.b && sandbox.car.boost < 100) {
+    sandbox.car.boost = Math.min(100, sandbox.car.boost + 25 * SANDBOX_DT);
+  }
+  const c = sandbox.car;
+  const carPrev = [...c.pos];
+  const ballPrev = [...sandbox.ball.pos];
+  stepCar(sandbox.car, input, SANDBOX_DT, PHYS_CONST);
+  // keep the car inside the arena (simple walls — no car wall collisions yet)
+  if (c.pos[2] < 17.01) { c.pos[2] = 17.01; if (c.vel[2] < 0) c.vel[2] = 0; }
+  stepBall(sandbox.ball, SANDBOX_DT, PHYS_CONST, {
+    halfWidthX: 4096, halfLengthY: 5120, ceiling: 2044,
+    goalHalfWidth: 890, goalHeight: 642, goalDepth: 880,
+  });
+  applyCarBallTouch(c, sandbox.ball, { ball: ballPrev, car: carPrev }, sandbox.pair, PHYS_CONST, SANDBOX_DT);
+  // auto-reset if ball ends up deep in a goal net
+  const b = sandbox.ball;
+  if (Math.abs(b.pos[1]) > 5600) resetSandbox();
+}
+
+function renderSandbox() {
+  if (!sandbox.active) return;
+  sandboxCarMesh.position.copy(toScene(sandbox.car.pos));
+  applyRotation(sandboxCarMesh, sandbox.car.rot);
+  sandboxBallMesh.position.copy(toScene(sandbox.ball.pos));
+}
+
+/* ======================================================================
+   GHOST OVERLAY — our physics racing the real game (press G to sync)
+====================================================================== */
+const ghost = { active: false, car: null, ball: null, pairs: [], carIdx: 0, syncAt: 0 };
+
+const ghostCarMesh = new THREE.Group();
+{
+  const body = new THREE.Mesh(
+    new THREE.BoxGeometry(1.18, 0.30, 0.84),
+    new THREE.MeshStandardMaterial({ color: 0x9be7ff, transparent: true, opacity: 0.45 })
+  );
+  body.position.y = 0.19;
+  ghostCarMesh.add(body);
+}
+ghostCarMesh.visible = false;
+scene.add(ghostCarMesh);
+
+const ghostBallMesh = new THREE.Mesh(
+  new THREE.SphereGeometry(0.9125, 32, 20),
+  new THREE.MeshStandardMaterial({ color: 0x9be7ff, transparent: true, opacity: 0.35 })
+);
+ghostBallMesh.visible = false;
+scene.add(ghostBallMesh);
+
+let lastLive = null; // latest live state for ghost stepping
+let lastLivePrevCars = []; // each real car's previous-tick position (for sweeps)
+
+function ghostSync(auto = false) {
+  if (!lastLive || !lastLive.ball) return;
+  const carIdx = ghost.carIdx;
+  const lc = lastLive.cars[carIdx];
+  if (!lc) return;
+  ghost.car = {
+    pos: [...lc.p], vel: [...lc.v], rot: [...lc.rot],
+    angVel: angVelFromRecorded(lc.av), boost: lc.boost,
+    airTime: 0, dodged: false, jumpHold: 0, flipTimer: 0,
+    dirMemory: [], prevJump: lc.input ? lc.input.j : 0,
+  };
+  ghost.ball = { pos: [...lastLive.ball.p], vel: [...lastLive.ball.v], angVel: [...(lastLive.ball.av || [0, 0, 0])] };
+  ghost.pairs = lastLive.cars.map(() => ({ inTouch: false }));
+  ghost.syncAt = performance.now();
+  phyHist.ball.length = 0;
+  phyHist.car.length = 0;
+  ghostCarMesh.visible = true;
+  ghostBallMesh.visible = true;
+  if (auto) phytext.textContent = "↻ auto re-sync";
+}
+
+function stepGhost() {
+  if (!ghost.active || !lastLive || !ghost.car) return;
+  // auto re-sync: keep the comparison window fresh (max 15 s), and the
+  // recorded 60 s unsynced explosion never happens again
+  if (performance.now() - ghost.syncAt > 15000) {
+    ghostSync(true);
+    return;
+  }
+  const lc = lastLive.cars[ghost.carIdx];
+  if (!lc || !lc.input) return;
+  const input = lc.input;
+  stepCar(ghost.car, input, SANDBOX_DT, PHYS_CONST);
+  const ghostBallPrev = [...ghost.ball.pos];
+  stepBall(ghost.ball, SANDBOX_DT, PHYS_CONST, {
+    halfWidthX: 4096, halfLengthY: 5120, ceiling: 2044,
+    goalHalfWidth: 890, goalHeight: 642, goalDepth: 880,
+  });
+  // ghost ball interacts with every REAL car (kinematic obstacles) — CCD sweep
+  lastLive.cars.forEach((rc, i) => {
+    const fakeCar = { pos: rc.p, vel: rc.v, rot: rc.rot, angVel: angVelFromRecorded(rc.av) };
+    const carPrevP = (lastLivePrevCars[i] ? [...lastLivePrevCars[i]] : [...rc.p]);
+    applyCarBallTouch(fakeCar, ghost.ball, { ball: i === ghost.carIdx ? ghostBallPrev : [...ghost.ball.pos], car: carPrevP }, ghost.pairs[i], PHYS_CONST, SANDBOX_DT);
+  });
+  ghostCarMesh.position.copy(toScene(ghost.car.pos));
+  applyRotation(ghostCarMesh, ghost.car.rot);
+  ghostBallMesh.position.copy(toScene(ghost.ball.pos));
+  recordPhyErr();
+  sampleGraphs();
+}
+
+/* live discrepancy bar: real Rocket League vs our physics */
+const phybar = document.getElementById("phybar");
+const phytext = document.getElementById("phytext");
+const phycanvas = document.getElementById("phycanvas");
+const phyctx = phycanvas.getContext("2d");
+const phyHist = { ball: [], car: [] };
+let phyCounter = 0;
+
+function recordPhyErr() {
+  if (!lastLive || !lastLive.ball || !ghost.ball) return;
+  phyCounter++;
+  const b = ghost.ball.pos, rb = lastLive.ball.p;
+  const ballErr = Math.hypot(b[0] - rb[0], b[1] - rb[1], b[2] - rb[2]);
+  const lc = lastLive.cars[ghost.carIdx];
+  let carErr = null;
+  if (lc && ghost.car) {
+    carErr = Math.hypot(
+      ghost.car.pos[0] - lc.p[0], ghost.car.pos[1] - lc.p[1], ghost.car.pos[2] - lc.p[2]);
+  }
+  if (phyCounter % 30 === 0) { // ~4 samples/s
+    phyHist.ball.push(ballErr);
+    phyHist.car.push(carErr);
+    if (phyHist.ball.length > 240) { phyHist.ball.shift(); phyHist.car.shift(); }
+  }
+  const secs = (phyHist.ball.length / 4).toFixed(0);
+  phytext.textContent =
+    `PHY Δ ball ${ballErr.toFixed(1)} uu | car ${carErr === null ? "--" : carErr.toFixed(1)} uu | ${secs}s since sync (G re-syncs)`;
+  phytext.style.color = ballErr < 30 ? "#3ddc84" : ballErr < 100 ? "#ffc84a" : "#ff6b5e";
+  if (phyCounter % 12 === 0) drawPhy();
+}
+
+function drawPhy() {
+  const w = phycanvas.width, h = phycanvas.height;
+  phyctx.clearRect(0, 0, w, h);
+  // scale: 0..max(150, data max)
+  const maxV = Math.max(150, ...phyHist.ball, ...phyHist.car.filter((v) => v !== null));
+  const n = phyHist.ball.length;
+  if (n < 2) return;
+  const plot = (data, color) => {
+    phyctx.beginPath();
+    for (let i = 0; i < data.length; i++) {
+      const x = (i / 239) * (w - 2) + 1;
+      const y = h - 2 - (Math.min(data[i] ?? 0, maxV) / maxV) * (h - 6);
+      i === 0 ? phyctx.moveTo(x, y) : phyctx.lineTo(x, y);
+    }
+    phyctx.strokeStyle = color;
+    phyctx.lineWidth = 1.5;
+    phyctx.stroke();
+  };
+  plot(phyHist.ball, "#ffffff");
+  plot(phyHist.car, "#9be7ff");
+  // 100uu guide line
+  const y100 = h - 2 - (100 / maxV) * (h - 6);
+  phyctx.strokeStyle = "rgba(255,255,255,0.15)";
+  phyctx.lineWidth = 1;
+  phyctx.beginPath(); phyctx.moveTo(1, y100); phyctx.lineTo(w - 1, y100); phyctx.stroke();
+}
+
+/* debug/test hook */
+window.__ol = { sandbox, ghost, keys, PHYS: () => PHYS_CONST, resetSandbox, ghostSync, stepSandbox, camera, renderer, scene, updateSandboxCamera, cycleCamera };
+
+/* self-improvement panel: polls the auto-tuner's log */
+const learnstatus = document.getElementById("learnstatus");
+const learnlast = document.getElementById("learnlast");
+const learncanvas = document.getElementById("learncanvas");
+const learnctx = learncanvas.getContext("2d");
+
+function drawLearnTrend(objs) {
+  const w = learncanvas.width, h = learncanvas.height;
+  learnctx.clearRect(0, 0, w, h);
+  if (objs.length < 2) return;
+  const min = Math.min(...objs), max = Math.max(...objs);
+  const span = Math.max(max - min, 0.001);
+  learnctx.beginPath();
+  objs.forEach((v, i) => {
+    const x = (i / (objs.length - 1)) * (w - 2) + 1;
+    const y = h - 3 - ((v - min) / span) * (h - 8);
+    i === 0 ? learnctx.moveTo(x, y) : learnctx.lineTo(x, y);
+  });
+  learnctx.strokeStyle = "#3ddc84";
+  learnctx.lineWidth = 1.5;
+  learnctx.stroke();
+  // improvement label
+  const drop = ((objs[0] - objs[objs.length - 1]) / objs[0] * 100);
+  learnctx.fillStyle = drop >= 0 ? "#3ddc84" : "#ff6b5e";
+  learnctx.font = "10px Consolas";
+  learnctx.fillText(`${drop >= 0 ? "▼" : "▲"} ${Math.abs(drop).toFixed(1)}%`, 3, 10);
+}
+
+async function pollTuning() {
+  try {
+    const res = await fetch(`/tools/tuning_log.jsonl?t=${Date.now()}`);
+    if (!res.ok) throw new Error("no log");
+    const text = await res.text();
+    const rows = text.trim().split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
+    if (!rows.length) throw new Error("empty");
+    // last entry of any kind = liveness; last actual tweak = what changed
+    const last = rows[rows.length - 1];
+    const tweaks = rows.filter((r) => !r.hb);
+    const lastTweak = tweaks[tweaks.length - 1];
+    const ageSec = (Date.now() - last.t) / 1000;
+    const alive = ageSec < 180;
+    learnstatus.textContent = alive
+      ? `ACTIVE — watching, objective ${last.obj.toFixed(3)} uu`
+      : `idle (last ran ${Math.round(ageSec / 60)} min ago)`;
+    learnstatus.style.color = alive ? "#3ddc84" : "#8fa8c0";
+    learnlast.textContent = lastTweak
+      ? `last tweak: ${lastTweak.param} → ${(+lastTweak.value).toFixed(4)}`
+      : "no tweaks yet";
+    const objs = rows.slice(-60).map((r) => r.obj);
+    drawLearnTrend(objs);
+  } catch (e) {
+    learnstatus.textContent = "waiting for tuner log… (Start AutoTune.bat)";
+    learnstatus.style.color = "#8fa8c0";
+    learnlast.textContent = "—";
+    learnctx.clearRect(0, 0, learncanvas.width, learncanvas.height);
+  }
+}
+setInterval(pollTuning, 5000);
+pollTuning();
+
+/* ------------------------- per-axis graphs panel ------------------------ */
+const graphs = {
+  active: false,
+  buf: { t: [], rb: [], sb: [], rbv: [], sbv: [], rc: [], sc: [], rcv: [], scv: [] },
+  counter: 0,
+};
+const AXIS_COLORS = ["#ff6b6b", "#6bff8c", "#6bb6ff"];
+const graphpanel = document.getElementById("graphpanel");
+const btnGraphs = document.getElementById("btnGraphs");
+btnGraphs.onclick = () => {
+  graphs.active = !graphs.active;
+  btnGraphs.classList.toggle("on", graphs.active);
+  graphpanel.classList.toggle("hidden", !graphs.active);
+};
+
+function sampleGraphs() {
+  if (!graphs.active || !lastLive || !lastLive.ball || !ghost.ball) return;
+  graphs.counter++;
+  if (graphs.counter % 15 !== 0) return; // ~8 Hz samples
+  const b = graphs.buf;
+  b.t.push(lastLive.time);
+  b.rb.push([...lastLive.ball.p]);
+  b.sb.push([...ghost.ball.pos]);
+  b.rbv.push([...lastLive.ball.v]);
+  b.sbv.push([...ghost.ball.vel]);
+  const lc = lastLive.cars[ghost.carIdx];
+  if (lc && ghost.car) {
+    b.rc.push([...lc.p]);
+    b.sc.push([...ghost.car.pos]);
+    b.rcv.push([...lc.v]);
+    b.scv.push([...ghost.car.vel]);
+  } else {
+    b.rc.push(null); b.sc.push(null); b.rcv.push(null); b.scv.push(null);
+  }
+  if (b.t.length > 240) for (const k of Object.keys(b)) b[k].shift();
+}
+
+function drawSeries(canvasId, errId, realArr, simArr, unit) {
+  const cv = document.getElementById(canvasId);
+  const ctx = cv.getContext("2d");
+  const w = cv.width, h = cv.height;
+  ctx.clearRect(0, 0, w, h);
+  const n = realArr.length;
+  if (n < 2) return;
+  // per-axis scale from both series
+  let min = Infinity, max = -Infinity;
+  for (const arr of [realArr, simArr]) {
+    for (const p of arr) {
+      if (!p) continue;
+      for (let a = 0; a < 3; a++) {
+        if (p[a] < min) min = p[a];
+        if (p[a] > max) max = p[a];
+      }
+    }
+  }
+  if (!isFinite(min)) return;
+  const pad = (max - min) * 0.08 || 1;
+  min -= pad; max += pad;
+  const plot = (arr, alpha, lw) => {
+    for (let a = 0; a < 3; a++) {
+      ctx.beginPath();
+      let started = false;
+      for (let i = 0; i < n; i++) {
+        const p = arr[i];
+        if (!p) { started = false; continue; }
+        const x = (i / (n - 1)) * (w - 2) + 1;
+        const y = h - 2 - ((p[a] - min) / (max - min)) * (h - 4);
+        started ? ctx.lineTo(x, y) : (ctx.moveTo(x, y), started = true);
+      }
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = AXIS_COLORS[a];
+      ctx.lineWidth = lw;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+  };
+  plot(simArr, 0.4, 1.4);   // our physics: faint
+  plot(realArr, 1.0, 1.6);  // real RL: solid
+  // per-axis current error readout
+  const lastR = realArr[n - 1], lastS = simArr[n - 1];
+  if (lastR && lastS) {
+    const el = document.getElementById(errId);
+    if (el) el.textContent = `Δ [${lastR.map((v, a) => (lastS[a] - v).toFixed(0)).join(", ")}] ${unit}`;
+  }
+}
+
+function drawGraphs() {
+  if (!graphs.active) return;
+  const b = graphs.buf;
+  drawSeries("gBallP", "gBallPerr", b.rb, b.sb, "uu");
+  drawSeries("gBallV", "gBallVerr", b.rbv, b.sbv, "uu/s");
+  drawSeries("gCarP", "gCarPerr", b.rc, b.sc, "uu");
+  drawSeries("gCarV", "gCarVerr", b.rcv, b.scv, "uu/s");
+}
+
+/* ------------------------- RL third-person car camera ------------------- */
+const CAM_DIST = 2.7, CAM_HEIGHT = 1.1, CAM_LOOK = 3;
+const cam = { mode: 0 }; // 0 free, 1 car, 2 ball
+const camind = document.getElementById("camind");
+const CAM_NAMES = ["free", "car", "ball"];
+let lastFDir = new THREE.Vector3(0, 0, -1);
+
+function carForwardFlat(c) {
+  const f = qRotate(qFromEuler(c.rot), [1, 0, 0]);
+  const upIsFloor = !c.surfaceN || c.surfaceN[2] > 0.5;
+  let dir;
+  if (upIsFloor) {
+    dir = new THREE.Vector3(f[0], 0, -f[1]); // yaw-only (RL camera never rolls on the floor)
+  } else {
+    // wall-riding: keep the camera rolled with the surface
+    dir = new THREE.Vector3(f[0], f[2], -f[1]);
+  }
+  if (dir.lengthSq() < 0.04) dir = lastFDir.clone();
+  else lastFDir.copy(dir);
+  return dir.normalize();
+}
+
+function carUpScene(c) {
+  const u = c.surfaceN || [0, 0, 1];
+  return new THREE.Vector3(u[0], u[2], -u[1]).normalize();
+}
+
+function updateSandboxCamera(dt) {
+  if (cam.mode === 0) {
+    if (!controls.enabled) controls.enabled = true;
+    if (camera.fov !== 55) { camera.fov = 55; camera.updateProjectionMatrix(); }
+    camind.classList.add("hidden");
+    return;
+  }
+  controls.enabled = false;
+  camind.classList.remove("hidden");
+  camind.textContent = "CAM: " + CAM_NAMES[cam.mode] + " (C to cycle)";
+  // RL uses a wide FOV (~110 horizontal) — makes the car feel small and fast
+  const wantFov = 95;
+  if (Math.abs(camera.fov - wantFov) > 0.1) { camera.fov = wantFov; camera.updateProjectionMatrix(); }
+  const carScene = toScene(sandbox.car.pos);
+  const fScene = carForwardFlat(sandbox.car);
+
+  if (cam.mode === 1) {
+    // car cam: behind and above, looking forward over the car
+    const upVec = carUpScene(sandbox.car);
+    const desired = carScene.clone().addScaledVector(fScene, -CAM_DIST).addScaledVector(upVec, CAM_HEIGHT);
+    camera.position.lerp(desired, 1 - Math.exp(-14 * dt)); // stiffness
+    camera.up.copy(upVec);
+    camera.lookAt(carScene.clone().addScaledVector(fScene, CAM_LOOK).addScaledVector(upVec, 0.4));
+  } else {
+    // ball cam: opposite the ball, looking at the ball (world-up, RL-style)
+    const ballScene = toScene(sandbox.ball.pos);
+    const toBall = ballScene.clone().sub(carScene).normalize();
+    const desired = carScene.clone().addScaledVector(toBall, -CAM_DIST).add(new THREE.Vector3(0, CAM_HEIGHT * 0.9, 0));
+    camera.position.lerp(desired, 1 - Math.exp(-14 * dt));
+    camera.up.set(0, 1, 0);
+    camera.lookAt(ballScene);
+  }
+  // keep orbit controls coherent for returning to free mode
+  controls.target.copy(camera.position).add(camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(10));
+}
+
+function cycleCamera() {
+  cam.mode = (cam.mode + 1) % 3;
+  if (cam.mode === 0 && sandbox.active) {
+    // hand the camera back to orbit controls coherently
+    controls.target.copy(toScene(sandbox.car.pos));
+    controls.enabled = true;
+  }
+}
+
+/* ------------------------- camera & loop ------------------------- */
+let graphCounter = 0;
+const btnPlay = document.getElementById("btnPlay");
+const btnGhost = document.getElementById("btnGhost");
+btnPlay.disabled = true;
+btnGhost.disabled = true;
+btnPlay.textContent = "⏳ loading physics…";
+btnPlay.onclick = () => {
+  if (!PHYS_CONST) return;
+  sandbox.active = !sandbox.active;
+  btnPlay.classList.toggle("on", sandbox.active);
+  btnPlay.textContent = sandbox.active ? "⏹ Stop sandbox" : "▶ Play sandbox";
+  if (sandbox.active) {
+    resetSandbox();
+    msgEl.classList.add("hidden");
+    // camera behind the sandbox car
+    camera.position.set(0, 12, 30);
+    controls.target.set(0, 1, -30);
+  } else {
+    sandboxCarMesh.visible = false;
+    sandboxBallMesh.visible = false;
+    // leaving the sandbox: always return to free orbit
+    cam.mode = 0;
+    controls.enabled = true;
+    camind.classList.add("hidden");
+    if (camera.fov !== 55) { camera.fov = 55; camera.updateProjectionMatrix(); }
+  }
+};
+btnGhost.onclick = () => {
+  ghost.active = !ghost.active;
+  btnGhost.classList.toggle("on", ghost.active);
+  phybar.classList.toggle("hidden", !ghost.active);
+  if (ghost.active) ghostSync();
+  else {
+    ghostCarMesh.visible = false;
+    ghostBallMesh.visible = false;
+  }
+};function resetCamera() {
+  camera.position.set(0, 34, 62);
+  controls.target.set(0, 2, 0);
+}
+resetCamera();
+
+addEventListener("keydown", (e) => {
+  keys.add(e.code);
+  if (e.code === "KeyG") btnGhost.onclick();
+  if (e.code === "KeyC" && sandbox.active) cycleCamera();
+  if (e.key === "f" || e.key === "F") followBall = !followBall;
+  if (e.key === "v" || e.key === "V") {
+    showArrows = !showArrows;
+    if (!showArrows) {
+      arrowGroup.children.forEach((a) => (a.visible = false));
+    }
+  }
+  if (e.key === "r" || e.key === "R") {
+    resetCamera();
+    if (sandbox.active) resetSandbox();
+  }
+  if (e.code === "Space") e.preventDefault(); // keep the page from scrolling
+});
+addEventListener("keyup", (e) => keys.delete(e.code));
+
+const clock = new THREE.Clock();
+function animate() {
+  requestAnimationFrame(animate);  const dt = Math.min(clock.getDelta(), 0.05);
+
+  // sandbox: fixed 120 Hz physics steps
+  if (sandbox.active && PHYS_CONST) {
+    sandbox.acc += dt;
+    let steps = 0;
+    while (sandbox.acc >= SANDBOX_DT && steps < 240) {  // catch up after throttled/background frames
+      stepSandbox();
+      sandbox.acc -= SANDBOX_DT;
+      steps++;
+    }
+    renderSandbox();
+    updateSandboxCamera(dt);
+  }
+
+  // NOTE: car/ball transforms are applied directly in update() when packets
+  // arrive, so motion stays correct even when the tab is backgrounded.
+  // (rAF is throttled by browsers for hidden tabs.)
+
+  if (followBall && ball.visible) {
+    const b = ball.position;
+    const dir = new THREE.Vector3().subVectors(camera.position, controls.target).normalize();
+    const dist = camera.position.distanceTo(controls.target);
+    controls.target.lerp(new THREE.Vector3(b.x, b.y + 1, b.z), 0.08);
+    camera.position.copy(controls.target).addScaledVector(dir, dist);
+  }
+  // orbit controls only own the camera in free mode; in car/ball cam our
+  // updateSandboxCamera positions the camera — controls.update() would
+  // otherwise snap it back every frame
+  if (cam.mode === 0 || !sandbox.active) controls.update();
+  renderer.render(scene, camera);
+  graphCounter = (graphCounter ?? 0) + dt;
+  if (graphs.active && graphCounter > 0.4) { graphCounter = 0; drawGraphs(); }
+
+  // status readout: data freshness + update rate
+  rateTimer += dt;
+  if (rateTimer >= 1) {
+    rateTimer = 0;
+    const age = (performance.now() - lastStateAt) / 1000;
+    const rate = stateCountWindow;
+    stateCountWindow = 0;
+    if (!lastStateAt) {
+      setStatus(false, "Connected to bridge, waiting for game data…");
+    } else if (age > 3) {
+      setStatus(false, `Game data stale (${age.toFixed(0)}s ago) — is RL running?`);
+    } else {
+      setStatus(true, `Live — ${rate} updates/s`);
+    }
+  }
+}
+animate();
+
+addEventListener("resize", () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+// when the tab regains focus, drop any accumulated clock time so the next
+// frame doesn't compute a huge delta
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) clock.getDelta();
+});
+</script>
+</body>
+</html>

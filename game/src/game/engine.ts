@@ -252,6 +252,7 @@ export class GameEngine {
   private lastTs = 0;
   private accumulator = 0;
   private paused = false;
+  private lockRetry: number | null = null;
   private disposed = false;
 
   constructor(
@@ -390,8 +391,18 @@ export class GameEngine {
 
   private syncPointerLock() {
     const want = (this.phase === "playing" || this.phase === "countdown" || this.phase === "goal") && !this.paused;
+    this.setCursorHidden(want);
     if (want) this.acquirePointerLock();
     else if (document.pointerLockElement) document.exitPointerLock();
+  }
+
+  /** Hide the OS cursor while driving even when pointer lock is unavailable
+   * (embedded/sandboxed frames refuse the lock) so the mouse never distracts. */
+  private setCursorHidden(hide: boolean) {
+    for (const el of [document.body, this.canvas] as HTMLElement[]) {
+      if (hide) el.style.setProperty("cursor", "none", "important");
+      else el.style.removeProperty("cursor");
+    }
   }
 
   private acquirePointerLock() {
@@ -402,11 +413,25 @@ export class GameEngine {
     try {
       const p = el.requestPointerLock?.({ unadjustedMovement: true });
       if (p && typeof p.catch === "function") {
-        p.catch(() => { try { el.requestPointerLock?.(); } catch { /* needs a click first */ } });
+        p.catch(() => {
+          // raw-input mode unsupported: retry plain, and re-arm after Esc cooldown
+          try { el.requestPointerLock?.(); } catch { /* needs a click first */ }
+          this.scheduleLockRetry();
+        });
       }
     } catch {
       try { el.requestPointerLock?.(); } catch { /* ignore */ }
+      this.scheduleLockRetry();
     }
+  }
+
+  /** Browsers refuse re-locking for ~1.25s after Esc releases it; retry once. */
+  private scheduleLockRetry() {
+    if (this.lockRetry !== null) return;
+    this.lockRetry = window.setTimeout(() => {
+      this.lockRetry = null;
+      if ((this.phase === "playing" || this.phase === "countdown") && !this.paused) this.acquirePointerLock();
+    }, 1400);
   }
 
   private onPointerLockChange = () => {
@@ -419,7 +444,7 @@ export class GameEngine {
   };
 
   private onPointerLockError = () => {
-    /* transient-activation missing etc. — the next click on the field re-locks */
+    this.scheduleLockRetry();
   };
 
   toggleBallCam() {
@@ -482,6 +507,9 @@ export class GameEngine {
   dispose() {
     this.disposed = true;
     cancelAnimationFrame(this.raf);
+    if (this.lockRetry !== null) { clearTimeout(this.lockRetry); this.lockRetry = null; }
+    if (document.pointerLockElement) document.exitPointerLock();
+    this.setCursorHidden(false);
     window.removeEventListener("keydown", this.onKeyDown);
     window.removeEventListener("keyup", this.onKeyUp);
     window.removeEventListener("resize", this.onResize);
@@ -1285,9 +1313,10 @@ export class GameEngine {
     this.lastTs = ts;
 
     this.syncLiveSettings();
-    // safety: never keep the cursor captured in menus, end screen or pause
-    if (document.pointerLockElement && (this.paused || this.phase === "over" || this.phase === "attract")) {
-      document.exitPointerLock();
+    // safety: never keep the cursor captured/hidden in menus, end screen or pause
+    if (this.paused || this.phase === "over" || this.phase === "attract") {
+      if (document.pointerLockElement) document.exitPointerLock();
+      if (document.body.style.cursor === "none") this.setCursorHidden(false);
     }
     if (!this.arena || this.paused) {
       this.renderer.render(this.scene, this.camera);

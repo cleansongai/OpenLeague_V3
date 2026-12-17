@@ -1,4 +1,4 @@
-import { Crosshair, Swords, Users, Rocket, Settings, CircleQuestionMark, Flame, Timer, Bot, Gauge } from "lucide-react";
+import { Crosshair, Swords, Users, Rocket, Settings, CircleQuestionMark, Flame, Timer, Bot, Gauge, Wrench } from "lucide-react";
 import type { GameMode, GameSettings, Difficulty } from "../settings";
 import { CAR_PRESETS } from "../game/physics/constants";
 
@@ -9,6 +9,7 @@ interface MainMenuProps {
   onUpdateSettings: (p: Partial<GameSettings>) => void;
   onLaunch: () => void;
   onOpenHelp: () => void;
+  onOpenGarage: () => void;
   onOpenSettings: () => void;
 }
 
@@ -24,7 +25,7 @@ const DIFFICULTIES: { id: Difficulty; name: string; desc: string }[] = [
   { id: "allstar", name: "ALL-STAR", desc: "Reads the ball like a segfault in a stack trace." },
 ];
 
-export default function MainMenu({ mode, onSelectMode, settings, onUpdateSettings, onLaunch, onOpenHelp, onOpenSettings }: MainMenuProps) {
+export default function MainMenu({ mode, onSelectMode, settings, onUpdateSettings, onLaunch, onOpenHelp, onOpenGarage, onOpenSettings }: MainMenuProps) {
   const isMatch = mode !== "freeplay";
   return (
     <div className="pointer-events-auto absolute inset-0 z-20 flex flex-col justify-between">
@@ -183,6 +184,9 @@ export default function MainMenu({ mode, onSelectMode, settings, onUpdateSetting
             </span>
           </button>
           <div className="flex flex-col gap-2">
+            <button onClick={onOpenGarage} className="pointer-events-auto ol-cut-sm flex items-center gap-2 px-4 py-2 bg-white/5 border border-white/10 text-white/75 hover:text-white hover:border-emerald-300/40 hover:bg-emerald-400/10 transition-all font-display text-[11px] font-bold tracking-[0.18em]">
+              <Wrench size={15} className="text-emerald-300" /> GARAGE
+            </button>
             <button onClick={onOpenHelp} className="pointer-events-auto ol-cut-sm flex items-center gap-2 px-4 py-2 bg-white/5 border border-white/10 text-white/75 hover:text-white hover:border-white/30 hover:bg-white/10 transition-all font-display text-[11px] font-bold tracking-[0.18em]">
               <CircleQuestionMark size={15} className="text-cyan-300" /> HOW TO PLAY
             </button>

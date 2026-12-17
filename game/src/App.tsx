@@ -7,6 +7,7 @@ import HUD from "./components/HUD";
 import PauseMenu from "./components/PauseMenu";
 import SettingsPanel from "./components/SettingsPanel";
 import HelpPanel from "./components/HelpPanel";
+import Garage from "./components/Garage";
 import EndScreen from "./components/EndScreen";
 
 const BOT_LABEL: Record<string, string> = { rookie: "RUSTY_WRENCH", pro: "GEARHEAD", allstar: "APEXVECTOR" };
@@ -33,6 +34,7 @@ export default function App() {
   const [paused, setPaused] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [garageOpen, setGarageOpen] = useState(false);
   const [settingsContext, setSettingsContext] = useState<"menu" | "pause">("menu");
   const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
   const [countdown, setCountdown] = useState<{ n: number; id: number } | null>(null);
@@ -120,16 +122,17 @@ export default function App() {
     audioRef.current?.setMuted(settings.muted);
   }, [settings.volume, settings.muted]);
 
-  const launchMatch = useCallback(() => {
+  const launchMatch = useCallback((modeOverride?: GameMode) => {
     const engine = engineRef.current;
     if (!engine) return;
+    const m: GameMode = typeof modeOverride === "string" ? modeOverride : mode;
     audioRef.current?.unlock();
-    engine.startMatch(mode);
+    engine.startMatch(m);
     setScreen("match");
     setEndResult(null);
     setPaused(false);
     engine.setPaused(false);
-    addToast(mode === "freeplay" ? "FREE PLAY — GO BLOW OFF SOME STEAM" : "MATCH START — GAME ON");
+    addToast(m === "freeplay" ? "FREE PLAY — GO BLOW OFF SOME STEAM" : "MATCH START — GAME ON");
   }, [mode, addToast]);
 
   const quitToMenu = useCallback(() => {
@@ -160,12 +163,13 @@ export default function App() {
     const down = (e: KeyboardEvent) => {
       if (e.code === "Tab") { e.preventDefault(); if (screen === "match") setTabHeld(true); return; }
       if (e.code === "Escape") {
+        if (garageOpen) { setGarageOpen(false); return; }
         if (helpOpen) { setHelpOpen(false); return; }
         if (settingsOpen) { setSettingsOpen(false); return; }
         if (screen === "match" && !endResult) togglePause();
         return;
       }
-      if (e.code === "Enter" && screen === "menu" && !settingsOpen && !helpOpen) {
+      if (e.code === "Enter" && screen === "menu" && !settingsOpen && !helpOpen && !garageOpen) {
         launchMatch();
       }
     };
@@ -179,7 +183,7 @@ export default function App() {
       window.removeEventListener("keyup", up);
       window.removeEventListener("blur", blur);
     };
-  }, [screen, helpOpen, settingsOpen, endResult, togglePause, launchMatch]);
+  }, [screen, helpOpen, settingsOpen, garageOpen, endResult, togglePause, launchMatch]);
 
   const orangeLabel = mode === "freeplay" ? "OPEN NET" : mode === "2v2" ? "RIVAL DUO" : BOT_LABEL[settings.difficulty] ?? "RIVAL";
   const blueLabel = mode === "2v2" ? "YOU + WINGMAN" : "YOU";
@@ -267,6 +271,7 @@ export default function App() {
           onUpdateSettings={updateSettings}
           onLaunch={launchMatch}
           onOpenHelp={() => setHelpOpen(true)}
+          onOpenGarage={() => setGarageOpen(true)}
           onOpenSettings={() => { setSettingsContext("menu"); setSettingsOpen(true); }}
         />
       )}
@@ -302,6 +307,19 @@ export default function App() {
         />
       )}
       {helpOpen && <HelpPanel onClose={() => setHelpOpen(false)} />}
+      {garageOpen && (
+        <Garage
+          settings={settings}
+          onUpdate={updateSettings}
+          onClose={() => setGarageOpen(false)}
+          onTestDrive={(preset) => {
+            updateSettings({ carPreset: preset });
+            setGarageOpen(false);
+            setMode("freeplay");
+            launchMatch("freeplay");
+          }}
+        />
+      )}
     </div>
   );
 }

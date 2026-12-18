@@ -10,10 +10,11 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OBJLoader } from "three/examples/jsm/loaders/OBJLoader.js";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
-import { X, FlaskConical, Upload, Download, RotateCcw, Box, Circle, Cylinder, Cone, Triangle, Copy, Trash2, FlipHorizontal2, Move, RotateCw, Maximize2 } from "lucide-react";
+import { X, FlaskConical, Upload, Download, RotateCcw, Box, Circle, Cylinder, Cone, Triangle, Copy, Trash2, FlipHorizontal2, Move, RotateCw, Maximize2, Hammer } from "lucide-react";
 import type { PresetInfo } from "../game/physics/rocketsim";
 import { CAR_PRESETS, UU, type CarPresetId } from "../game/physics/constants";
 import { PRESET_TABLE } from "../game/presetTable";
+import Sculptor from "./Sculptor";
 
 interface ModelLabProps {
   /** When omitted the lab runs standalone with its own chassis picker. */
@@ -91,6 +92,7 @@ export default function ModelLab({ presetId, preset, onClose }: ModelLabProps) {
   const [tMode, setTMode] = useState<TransformMode>("move");
   const [axis, setAxis] = useState<Axis>("all");
   const [status, setStatus] = useState<string>("");
+  const [sculptOpen, setSculptOpen] = useState(false);
 
   // refs mirror state for the canvas event handlers (installed once)
   const tModeRef = useRef(tMode); tModeRef.current = tMode;
@@ -538,6 +540,7 @@ export default function ModelLab({ presetId, preset, onClose }: ModelLabProps) {
               <button className={toolBtn} onClick={() => addPart("cone")}><Cone size={11} /> CONE</button>
               <button className={toolBtn} onClick={() => addPart("wedge")}><Triangle size={11} /> WEDGE</button>
               <button className={toolBtn} onClick={() => fileRef.current?.click()}><Upload size={11} /> IMPORT</button>
+              <button className={toolBtn} onClick={() => setSculptOpen(true)}><Hammer size={11} /> SCULPT</button>
               <input
                 ref={fileRef} type="file" accept=".glb,.gltf,.obj" className="hidden"
                 onChange={(e) => { const f = e.target.files?.[0]; if (f) void onFile(f); e.target.value = ""; }}
@@ -627,6 +630,8 @@ export default function ModelLab({ presetId, preset, onClose }: ModelLabProps) {
             </p>
           </div>
         </div>
+
+        {sculptOpen && <Sculptor presetId={activeId} preset={activePreset} onClose={() => setSculptOpen(false)} />}
       </div>
   );
 

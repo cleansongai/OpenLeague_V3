@@ -240,12 +240,21 @@ export default function ModelLab({ presetId, preset, onClose }: ModelLabProps) {
       drag.x = e.clientX;
       drag.y = e.clientY;
       drag.id = e.pointerId;
-      drag.orbiting = selectedRef.current === null;
+      // orbit: right button, Alt, or left-drag with nothing selected
+      drag.orbiting = e.button === 2 || e.altKey || selectedRef.current === null;
+      if (drag.orbiting) {
+        // pick up from where the camera actually is (no jump)
+        const d = cam.position.length();
+        drag.dist = d;
+        drag.theta = Math.atan2(cam.position.x, cam.position.z);
+        drag.phi = Math.asin(THREE.MathUtils.clamp((cam.position.y - 0.15) / d, -1, 1));
+      }
       const p = partsRef.current.find((q) => q.id === selectedRef.current);
       drag.xf0 = p ? { ...p.xf } : null;
       renderer.domElement.style.cursor = "grabbing";
       try { renderer.domElement.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ }
     };
+    const onCtxMenu = (e: Event) => e.preventDefault();
     const onMove = (e: PointerEvent) => { if (drag.active && e.pointerId === drag.id) applyDrag(e); };
     const onUp = (e: PointerEvent) => {
       if (e.pointerId !== drag.id) return;
@@ -264,6 +273,7 @@ export default function ModelLab({ presetId, preset, onClose }: ModelLabProps) {
     renderer.domElement.addEventListener("pointermove", onMove);
     renderer.domElement.addEventListener("pointerup", onUp);
     renderer.domElement.addEventListener("pointercancel", onUp);
+    renderer.domElement.addEventListener("contextmenu", onCtxMenu);
     renderer.domElement.addEventListener("wheel", onWheel, { passive: false });
 
     let raf = 0;
@@ -281,6 +291,7 @@ export default function ModelLab({ presetId, preset, onClose }: ModelLabProps) {
       renderer.domElement.removeEventListener("pointermove", onMove);
       renderer.domElement.removeEventListener("pointerup", onUp);
       renderer.domElement.removeEventListener("pointercancel", onUp);
+      renderer.domElement.removeEventListener("contextmenu", onCtxMenu);
       renderer.domElement.removeEventListener("wheel", onWheel);
       for (const obj of objectsRef.current.values()) disposeObject(obj);
       objectsRef.current.clear();

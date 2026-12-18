@@ -232,6 +232,7 @@ export default function ModelLab({ presetId, preset, onClose }: ModelLabProps) {
         else next.sxz += k;
       }
       setParts((prev) => prev.map((p) => (p.id === id ? { ...p, xf: next } : p)));
+      drag.xf0 = next; // accumulate: the next move continues from here
     };
 
     const onDown = (e: PointerEvent) => {

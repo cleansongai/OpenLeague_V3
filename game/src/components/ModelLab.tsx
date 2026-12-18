@@ -1,15 +1,16 @@
 /* OpenLeague Model Lab - a tiny 3D modeler for car + wheel bodies.
  * Parts-based (Blender-lite): add primitives or import meshes, select a part,
- * move/rotate/scale/skew it against the exact hitbox ghost, recolor, mirror,
- * duplicate, delete - then export the whole assembly as GLB + manifest for
- * CARS_MODELS/. Physics is never touched: this only produces visuals. */
+ * then DRAG in the view to move/rotate/scale/skew it (axis-locked or free),
+ * scroll to zoom, drag empty space to orbit. Colors, mirror, duplicate,
+ * delete, and export the assembly as GLB + manifest for CARS_MODELS/.
+ * Physics is never touched: this only produces visuals. */
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OBJLoader } from "three/examples/jsm/loaders/OBJLoader.js";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
-import { X, FlaskConical, Upload, Download, RotateCcw, Box, Circle, Cylinder, Cone, Triangle, Copy, Trash2, FlipHorizontal2 } from "lucide-react";
+import { X, FlaskConical, Upload, Download, RotateCcw, Box, Circle, Cylinder, Cone, Triangle, Copy, Trash2, FlipHorizontal2, Move, RotateCw, Maximize2 } from "lucide-react";
 import type { PresetInfo } from "../game/physics/rocketsim";
 import { CAR_PRESETS, UU, type CarPresetId } from "../game/physics/constants";
 import { PRESET_TABLE } from "../game/presetTable";
@@ -31,6 +32,8 @@ interface Xform {
 const DEFAULT_X: Xform = { px: 0, py: 0, pz: 0, rx: 0, ry: 0, rz: 0, scale: 1, sxy: 0, sxz: 0, syz: 0 };
 
 type PartKind = "box" | "sphere" | "cyl" | "cone" | "wedge" | "import";
+type TransformMode = "move" | "rotate" | "scale" | "skew";
+type Axis = "x" | "y" | "z" | "all";
 
 interface Part {
   id: number;
@@ -48,22 +51,6 @@ function composeMatrix(x: Xform): THREE.Matrix4 {
   const shear = new THREE.Matrix4().set(1, x.sxy, x.sxz, 0, 0, 1, x.syz, 0, 0, 0, 1, 0, 0, 0, 0, 1);
   const sc = new THREE.Matrix4().makeScale(x.scale, x.scale, x.scale);
   return m.multiply(rot).multiply(shear).multiply(sc);
-}
-
-function Slider({ label, value, min, max, step, onChange }: {
-  label: string; value: number; min: number; max: number; step: number; onChange: (v: number) => void;
-}) {
-  return (
-    <label className="flex items-center gap-2">
-      <span className="w-14 shrink-0 font-tech text-[8.5px] tracking-[0.15em] text-white/45">{label}</span>
-      <input
-        type="range" min={min} max={max} step={step} value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-        className="ol-range flex-1"
-      />
-      <span className="w-12 text-right font-tech text-[9px] text-amber-200/80 tabular-nums">{value.toFixed(2)}</span>
-    </label>
-  );
 }
 
 function download(data: ArrayBuffer | string, name: string, mime: string) {
@@ -101,14 +88,17 @@ export default function ModelLab({ presetId, preset, onClose }: ModelLabProps) {
   const [parts, setParts] = useState<Part[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [mode, setMode] = useState<"body" | "wheel">("body");
+  const [tMode, setTMode] = useState<TransformMode>("move");
+  const [axis, setAxis] = useState<Axis>("all");
   const [status, setStatus] = useState<string>("");
 
-  const selected = parts.find((p) => p.id === selectedId) ?? null;
+  // refs mirror state for the canvas event handlers (installed once)
+  const tModeRef = useRef(tMode); tModeRef.current = tMode;
+  const axisRef = useRef(axis); axisRef.current = axis;
+  const selectedRef = useRef(selectedId); selectedRef.current = selectedId;
+  const partsRef = useRef(parts); partsRef.current = parts;
 
-  const setXf = (patch: Partial<Xform>) => {
-    if (selectedId === null) return;
-    setParts((prev) => prev.map((p) => (p.id === selectedId ? { ...p, xf: { ...p.xf, ...patch } } : p)));
-  };
+  const selected = parts.find((p) => p.id === selectedId) ?? null;
 
   const addPart = (kind: PartKind, name?: string) =>
     setParts((prev) => {
@@ -117,8 +107,7 @@ export default function ModelLab({ presetId, preset, onClose }: ModelLabProps) {
       return [...prev, { id, kind, name: name ?? kind.toUpperCase(), color: kind === "import" ? "#e8edf4" : PALETTE[prev.length % 4], xf: { ...DEFAULT_X } }];
     });
 
-  const removePart = (id: number) =>
-    setParts((prev) => prev.filter((p) => p.id !== id));
+  const removePart = (id: number) => setParts((prev) => prev.filter((p) => p.id !== id));
 
   const duplicatePart = (id: number) =>
     setParts((prev) => {
@@ -151,6 +140,7 @@ export default function ModelLab({ presetId, preset, onClose }: ModelLabProps) {
     renderer.domElement.style.width = "100%";
     renderer.domElement.style.height = "100%";
     renderer.domElement.style.display = "block";
+    renderer.domElement.style.cursor = "grab";
     mount.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
@@ -187,6 +177,94 @@ export default function ModelLab({ presetId, preset, onClose }: ModelLabProps) {
     const ro = new ResizeObserver(resize);
     ro.observe(mount);
 
+    /* ---------- direct manipulation: drag = transform, scroll = zoom ---------- */
+    const drag = { active: false, x: 0, y: 0, id: 0, xf0: null as Xform | null, orbiting: false, theta: 0.7, phi: 0.35, dist: cam.position.length() };
+    const applyDrag = (e: PointerEvent) => {
+      const dx = e.clientX - drag.x;
+      const dy = e.clientY - drag.y;
+      drag.x = e.clientX;
+      drag.y = e.clientY;
+      cam.updateMatrixWorld();
+      const camRight = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
+      const camUp = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
+      // world units per screen pixel at the model plane
+      const wpp = (2 * cam.position.length() * Math.tan((cam.fov * Math.PI) / 360)) / renderer.domElement.clientHeight;
+
+      if (drag.orbiting) {
+        drag.theta -= dx * 0.008;
+        drag.phi = THREE.MathUtils.clamp(drag.phi + dy * 0.006, -0.2, 1.3);
+        const d = drag.dist;
+        cam.position.set(d * Math.cos(drag.phi) * Math.sin(drag.theta), d * Math.sin(drag.phi) + 0.15, d * Math.cos(drag.phi) * Math.cos(drag.theta));
+        cam.lookAt(0, 0.15, 0);
+        return;
+      }
+      const id = selectedRef.current;
+      if (id === null || !drag.xf0) return;
+      const tm = tModeRef.current;
+      const ax = axisRef.current;
+      const a = ax === "x" ? new THREE.Vector3(1, 0, 0) : ax === "y" ? new THREE.Vector3(0, 1, 0) : ax === "z" ? new THREE.Vector3(0, 0, 1) : null;
+      const next: Xform = { ...drag.xf0 };
+
+      if (tm === "move") {
+        if (!a) {
+          next.px += dx * wpp * camRight.x;
+          next.pz += dx * wpp * camRight.z;
+          next.py -= dy * wpp;
+        } else {
+          const sx = a.dot(camRight), sy = a.dot(camUp);
+          const denom = sx * sx + sy * sy || 1;
+          const delta = ((dx * sx) - (dy * sy)) / denom * wpp;
+          next.px += a.x * delta;
+          next.py += a.y * delta;
+          next.pz += a.z * delta;
+        }
+      } else if (tm === "rotate") {
+        const k = dx * 0.012;
+        if (ax === "x") next.rx += k;
+        else if (ax === "z") next.rz += k;
+        else next.ry += k; // ALL rotates around the vertical axis
+      } else if (tm === "scale") {
+        next.scale = THREE.MathUtils.clamp(drag.xf0.scale * (1 + dx * 0.008), 0.2, 3);
+      } else {
+        const k = dx * 0.005;
+        if (ax === "x") next.syz += k;
+        else if (ax === "z") next.sxy += k;
+        else next.sxz += k;
+      }
+      setParts((prev) => prev.map((p) => (p.id === id ? { ...p, xf: next } : p)));
+    };
+
+    const onDown = (e: PointerEvent) => {
+      drag.active = true;
+      drag.x = e.clientX;
+      drag.y = e.clientY;
+      drag.id = e.pointerId;
+      drag.orbiting = selectedRef.current === null;
+      const p = partsRef.current.find((q) => q.id === selectedRef.current);
+      drag.xf0 = p ? { ...p.xf } : null;
+      renderer.domElement.style.cursor = "grabbing";
+      try { renderer.domElement.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ }
+    };
+    const onMove = (e: PointerEvent) => { if (drag.active && e.pointerId === drag.id) applyDrag(e); };
+    const onUp = (e: PointerEvent) => {
+      if (e.pointerId !== drag.id) return;
+      drag.active = false;
+      drag.xf0 = null;
+      renderer.domElement.style.cursor = "grab";
+    };
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const d = THREE.MathUtils.clamp(cam.position.length() * (1 + e.deltaY * 0.0012), 1.4, 7);
+      cam.position.setLength(d);
+      drag.dist = d;
+      cam.lookAt(0, 0.15, 0);
+    };
+    renderer.domElement.addEventListener("pointerdown", onDown);
+    renderer.domElement.addEventListener("pointermove", onMove);
+    renderer.domElement.addEventListener("pointerup", onUp);
+    renderer.domElement.addEventListener("pointercancel", onUp);
+    renderer.domElement.addEventListener("wheel", onWheel, { passive: false });
+
     let raf = 0;
     const animate = () => {
       renderer.render(scene, cam);
@@ -198,6 +276,11 @@ export default function ModelLab({ presetId, preset, onClose }: ModelLabProps) {
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
+      renderer.domElement.removeEventListener("pointerdown", onDown);
+      renderer.domElement.removeEventListener("pointermove", onMove);
+      renderer.domElement.removeEventListener("pointerup", onUp);
+      renderer.domElement.removeEventListener("pointercancel", onUp);
+      renderer.domElement.removeEventListener("wheel", onWheel);
       for (const obj of objectsRef.current.values()) disposeObject(obj);
       objectsRef.current.clear();
       renderer.dispose();
@@ -242,7 +325,6 @@ export default function ModelLab({ presetId, preset, onClose }: ModelLabProps) {
     const view = viewRef.current;
     if (!view) return;
     const group = view.group;
-    // remove deleted
     for (const [id, obj] of objectsRef.current) {
       if (!parts.some((p) => p.id === id)) {
         group.remove(obj);
@@ -277,7 +359,7 @@ export default function ModelLab({ presetId, preset, onClose }: ModelLabProps) {
       case "sphere": geo = new THREE.SphereGeometry(hgt * 0.22, 20, 14); break;
       case "cyl": {
         geo = new THREE.CylinderGeometry(hgt * 0.2, hgt * 0.2, wid * 0.12, 18);
-        geo.rotateZ(Math.PI / 2); // axle along X like a wheel
+        geo.rotateZ(Math.PI / 2);
         break;
       }
       case "cone": geo = new THREE.ConeGeometry(hgt * 0.2, len * 0.12, 18); break;
@@ -322,10 +404,10 @@ export default function ModelLab({ presetId, preset, onClose }: ModelLabProps) {
     pendingImportsRef.current.set(id, obj);
     setSelectedId(id);
     setParts((prev) => [...prev, { id, kind: "import", name: file.name, color: "#e8edf4", xf: { ...DEFAULT_X } }]);
-    setStatus("IMPORTED - FIT IT WITH THE SLIDERS");
+    setStatus("IMPORTED - DRAG IN THE VIEW TO FIT IT");
   };
 
-  // ---------- export: bake every part, download GLB + manifest ----------
+  // ---------- export ----------
   const onExport = () => {
     if (parts.length === 0) { setStatus("ADD OR IMPORT A PART FIRST"); return; }
     const baked = new THREE.Group();
@@ -359,7 +441,6 @@ export default function ModelLab({ presetId, preset, onClose }: ModelLabProps) {
     );
   };
 
-  // Esc closes only when embedded in an overlay
   useEffect(() => {
     if (!onClose) return;
     const onEsc = (e: KeyboardEvent) => {
@@ -370,6 +451,16 @@ export default function ModelLab({ presetId, preset, onClose }: ModelLabProps) {
   }, [onClose]);
 
   const toolBtn = "ol-cut-sm flex items-center gap-1.5 px-2.5 py-1.5 bg-white/5 border border-white/10 text-white/60 hover:text-white hover:border-cyan-300/40 font-tech text-[8.5px] tracking-[0.15em] transition-all";
+  const modeBtn = (m: TransformMode, icon: React.ReactNode, label: string) => (
+    <button
+      onClick={() => setTMode(m)}
+      className={`ol-cut-sm flex items-center gap-1 px-2 py-1 border font-tech text-[8.5px] tracking-[0.12em] transition-all ${
+        tMode === m ? "bg-amber-400/90 text-[#241300] border-amber-200" : "bg-white/5 text-white/55 border-white/10 hover:text-white"
+      }`}
+    >
+      {icon} {label}
+    </button>
+  );
 
   const page = (
       <div className="ol-plate ol-cut w-full max-w-6xl mx-auto p-5 md:p-6" onClick={(e) => e.stopPropagation()}>
@@ -380,7 +471,7 @@ export default function ModelLab({ presetId, preset, onClose }: ModelLabProps) {
             </div>
             <div>
               <h2 className="font-display font-black text-lg md:text-xl text-white tracking-wide">MODEL LAB</h2>
-              <p className="font-tech text-[8px] tracking-[0.3em] text-white/35">BUILD · FIT TO THE HITBOX GHOST · EXPORT</p>
+              <p className="font-tech text-[8px] tracking-[0.3em] text-white/35">BUILD · DRAG TO FIT · SCROLL TO ZOOM · EXPORT</p>
             </div>
           </div>
           {onClose && (
@@ -391,7 +482,7 @@ export default function ModelLab({ presetId, preset, onClose }: ModelLabProps) {
         </div>
 
         <div className="grid md:grid-cols-[1.1fr_1fr] gap-5">
-          <div ref={mountRef} className="ol-cut-sm border border-white/10 bg-gradient-to-b from-[#0b1220] via-[#0d1522] to-[#0a1018] h-[320px] md:h-[460px] overflow-hidden" />
+          <div ref={mountRef} className="ol-cut-sm border border-white/10 bg-gradient-to-b from-[#0b1220] via-[#0d1522] to-[#0a1018] h-[320px] md:h-[460px] overflow-hidden touch-none" />
 
           <div className="flex flex-col gap-2">
             <div className="flex items-center gap-2 pb-1.5 border-b border-white/10">
@@ -428,7 +519,6 @@ export default function ModelLab({ presetId, preset, onClose }: ModelLabProps) {
               </span>
             </div>
 
-            {/* primitive toolbar */}
             <div className="flex flex-wrap gap-1">
               <button className={toolBtn} onClick={() => addPart("box")}><Box size={11} /> BOX</button>
               <button className={toolBtn} onClick={() => addPart("sphere")}><Circle size={11} /> SPHERE</button>
@@ -442,7 +532,6 @@ export default function ModelLab({ presetId, preset, onClose }: ModelLabProps) {
               />
             </div>
 
-            {/* parts list */}
             <div className="max-h-32 overflow-y-auto ol-scroll flex flex-col gap-0.5">
               {parts.length === 0 && (
                 <div className="font-tech text-[8.5px] tracking-[0.15em] text-white/30 py-2">
@@ -466,7 +555,6 @@ export default function ModelLab({ presetId, preset, onClose }: ModelLabProps) {
               ))}
             </div>
 
-            {/* selected part inspector */}
             {selected ? (
               <>
                 <div className="flex items-center gap-1.5 pt-1">
@@ -483,21 +571,35 @@ export default function ModelLab({ presetId, preset, onClose }: ModelLabProps) {
                     <RotateCcw size={10} /> RESET
                   </button>
                 </div>
-                <div className="grid grid-cols-1 gap-1">
-                  <Slider label="X" value={selected.xf.px} min={-1.2} max={1.2} step={0.01} onChange={(v) => setXf({ px: v })} />
-                  <Slider label="Y" value={selected.xf.py} min={-1.2} max={1.2} step={0.01} onChange={(v) => setXf({ py: v })} />
-                  <Slider label="Z" value={selected.xf.pz} min={-1.2} max={1.2} step={0.01} onChange={(v) => setXf({ pz: v })} />
-                  <Slider label="ROT X" value={selected.xf.rx} min={-Math.PI} max={Math.PI} step={0.01} onChange={(v) => setXf({ rx: v })} />
-                  <Slider label="ROT Y" value={selected.xf.ry} min={-Math.PI} max={Math.PI} step={0.01} onChange={(v) => setXf({ ry: v })} />
-                  <Slider label="ROT Z" value={selected.xf.rz} min={-Math.PI} max={Math.PI} step={0.01} onChange={(v) => setXf({ rz: v })} />
-                  <Slider label="SCALE" value={selected.xf.scale} min={0.2} max={3} step={0.01} onChange={(v) => setXf({ scale: v })} />
-                  <Slider label="SKEW XY" value={selected.xf.sxy} min={-1} max={1} step={0.01} onChange={(v) => setXf({ sxy: v })} />
-                  <Slider label="SKEW XZ" value={selected.xf.sxz} min={-1} max={1} step={0.01} onChange={(v) => setXf({ sxz: v })} />
-                  <Slider label="SKEW YZ" value={selected.xf.syz} min={-1} max={1} step={0.01} onChange={(v) => setXf({ syz: v })} />
+
+                {/* direct-manipulation controls: drag in the view */}
+                <div className="flex items-center gap-1 flex-wrap">
+                  {modeBtn("move", <Move size={11} />, "MOVE")}
+                  {modeBtn("rotate", <RotateCw size={11} />, "ROTATE")}
+                  {modeBtn("scale", <Maximize2 size={11} />, "SCALE")}
+                  {modeBtn("skew", <Triangle size={11} />, "SKEW")}
+                  <span className="w-px h-4 bg-white/15 mx-1" />
+                  {(["x", "y", "z", "all"] as Axis[]).map((a) => (
+                    <button
+                      key={a}
+                      onClick={() => setAxis(a)}
+                      className={`ol-cut-sm px-2 py-1 border font-tech text-[8.5px] tracking-[0.12em] transition-all ${
+                        axis === a ? "bg-cyan-400/90 text-[#04202b] border-cyan-200" : "bg-white/5 text-white/55 border-white/10 hover:text-white"
+                      }`}
+                    >
+                      {a.toUpperCase()}
+                    </button>
+                  ))}
+                </div>
+                <div className="font-tech text-[8.5px] tracking-[0.12em] text-white/40 tabular-nums border border-white/10 bg-black/25 px-2 py-1 ol-cut-sm">
+                  POS {selected.xf.px.toFixed(2)} {selected.xf.py.toFixed(2)} {selected.xf.pz.toFixed(2)}
+                  {"  ·  "}ROT {selected.xf.rx.toFixed(2)} {selected.xf.ry.toFixed(2)} {selected.xf.rz.toFixed(2)}
+                  {"  ·  "}SCL {selected.xf.scale.toFixed(2)}
+                  {"  ·  "}SKW {selected.xf.sxy.toFixed(2)} {selected.xf.sxz.toFixed(2)} {selected.xf.syz.toFixed(2)}
                 </div>
               </>
             ) : (
-              <div className="font-tech text-[8.5px] tracking-[0.15em] text-white/30 py-1">SELECT A PART TO TRANSFORM IT</div>
+              <div className="font-tech text-[8.5px] tracking-[0.15em] text-white/30 py-1">SELECT A PART TO EDIT · DRAG EMPTY SPACE TO ORBIT · SCROLL TO ZOOM</div>
             )}
 
             <div className="flex items-center gap-2 mt-1">
